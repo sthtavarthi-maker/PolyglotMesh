@@ -12,11 +12,14 @@ result carries a `status` classification, compiler diagnostics are preserved and
 internal stack traces are never returned. Day 18 adds observability: every
 request gets a correlation id, every completed execution is counted and timed by
 language and outcome, and one structured log line records the outcome without
-logging source code or standard input. JavaScript (GraalJS), Python (GraalPy)
-and Java (JDK toolchain) execute for real, `GET /api/languages` reports
-capabilities, the execution endpoint is protected by per-client rate limits and
-bounded concurrency, and shutdown is graceful. Every other language answers
-`501` until its adapter exists.
+logging source code or standard input. Day 19 expands execution-engine
+reliability coverage: ordinary language constructs, empty and multi-value
+standard input, the complete unsupported-language matrix, API-level isolation,
+controlled concurrency and end-to-end quota enforcement. JavaScript (GraalJS),
+Python (GraalPy) and Java (JDK toolchain) execute for real, `GET /api/languages`
+reports capabilities, the execution endpoint is protected by per-client rate
+limits and bounded concurrency, and shutdown is graceful. Every other language
+answers `501` until its adapter exists.
 
 ## Stack
 
@@ -506,6 +509,8 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 | `JavaExecutionIntegrationTest` | End-to-end `/api/execute`: Java success, separate stderr, stdin, compile failure with `COMPILE_ERROR`, and 501 for Ruby |
 | `ExecutionTimeoutIntegrationTest` | End-to-end runaway programs for JavaScript, Python and Java: the configured budget stops them with `TIMEOUT`, and a later execution still succeeds |
 | `ExecutionDiagnosticsIntegrationTest` | End-to-end classification of JavaScript/Python syntax errors, Java compile and runtime errors, compiler line numbers, absence of backend stack traces, and the 400/501 `ApiError` contract |
+| `ExecutionEngineBehaviourIntegrationTest` | End-to-end language constructs (variables, arithmetic, conditionals, loops, functions) for JavaScript, Python and Java; empty and multi-value stdin; multi-line output formatting; case-insensitive/trimmed language ids; the 501 matrix for all six unsupported languages; malformed language ids; and isolation of JavaScript globals, Python globals and Java static state between requests |
+| `ExecutionAdmissionAndConcurrencyIntegrationTest` | Controlled concurrency with two execution slots: four simultaneous JavaScript requests keep their own outputs, slots are released for later requests, and the ninth request over an eight-request quota gets `429` with `Retry-After` |
 | `RequestIdFilterTest` | Correlation id generation, echo of well-formed ids, rejection of unsafe values, and MDC lifecycle/restoration |
 | `ExecutionTelemetryTest` | Counter and timer tags/durations; the log line carries metadata and request id but never program text |
 | `ObservabilityIntegrationTest` | End-to-end `X-Request-Id` generation/echo/replacement, execution counters and timers, and the exposed metrics endpoint |
@@ -514,6 +519,20 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 
 Recorded on the development machine; timings vary, functional results matter.
 
+- Day 19 (29 November 2026), `mvn -B -ntp clean verify`: **175 tests, 0 failures,
+  0 errors, 0 skipped**; `BUILD SUCCESS` in 4 min 15 s; jar written to `target/`.
+  The 17 new tests exercise language constructs (variables, arithmetic,
+  conditionals, loops and functions) for JavaScript, Python and Java, empty and
+  multi-value standard input, exact multi-line output formatting, case-insensitive
+  and trimmed language ids, the complete `501` matrix for Ruby, C, C++, Rust, Go
+  and R, malformed language ids (`c++`, over-long and blank), and isolation
+  between successive requests (JavaScript globals, Python globals and Java static
+  state do not leak). A controlled concurrency test runs four simultaneous
+  JavaScript requests against two execution slots and verifies each response
+  contains only its own output, that slots are released afterwards, and that the
+  ninth request over an eight-request quota is rejected with `429` and
+  `Retry-After: 600`. No production defects were found and no production code was
+  changed.
 - Day 18 (28 November 2026), `mvn -B -ntp clean verify`: **158 tests, 0 failures,
   0 errors, 0 skipped**; `BUILD SUCCESS` in 4 min 12 s; jar written to `target/`.
   New coverage exercises correlation-id generation, echo of well-formed ids,

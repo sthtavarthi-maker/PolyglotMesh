@@ -6,13 +6,15 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 3 — backend hardening in progress (Days 15–18).
+> **Project status:** Week 3 — backend hardening in progress (Days 15–19).
 > The REST backend executes Java, Python and JavaScript for real, reports available languages,
 > enforces rate/concurrency limits, validates and size-limits requests, bounds setup, execution,
 > compilation and Java run time separately, returns separate stdout/stderr with a status
 > classification and compiler diagnostics, and exposes request correlation ids, execution metrics
-> and structured outcome logs. The frontend is not wired to the backend yet; execution is currently
-> available through the REST API. The other six editor languages remain editor-only.
+> and structured outcome logs. Day 19 expands execution-engine reliability coverage across
+> language constructs, standard input, request isolation, controlled concurrency and quota
+> enforcement. The frontend is not wired to the backend yet; execution is currently available
+> through the REST API. The other six editor languages remain editor-only.
 
 ---
 
@@ -123,6 +125,7 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 16 | Execution resource management: separate setup/execution/compile budgets, bounded sandbox pool and cleanup |
 | 17 | Execution diagnostics: separate stdout/stderr, status classification, compiler diagnostics and safe errors |
 | 18 | Observability: request correlation ids, execution counters/timers by language and outcome, structured logs |
+| 19 | Execution engine reliability: language constructs, stdin, isolation, controlled concurrency and quota-enforcement tests |
 
 Week 2 is complete for the backend. Week 3 hardens it. Java, Python and JavaScript execute;
 Ruby, C, C++, Rust, Go and R remain editor-only and return an honest `501`. Further weekly plans
