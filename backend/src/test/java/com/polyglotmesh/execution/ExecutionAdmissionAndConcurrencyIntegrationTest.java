@@ -3,6 +3,7 @@ package com.polyglotmesh.execution;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -105,10 +106,21 @@ class ExecutionAdmissionAndConcurrencyIntegrationTest {
 
         assertThat(rejected.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
         assertThat(rejected.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("600");
-        assertThat(rejected.getBody().path("status").asInt()).isEqualTo(429);
-        assertThat(rejected.getBody().path("message").asText())
+
+        JsonNode error = rejected.getBody();
+        assertThat(error).isNotNull();
+        Set<String> fields = new HashSet<>();
+        error.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields)
+                .containsExactlyInAnyOrder("timestamp", "status", "error", "message", "path");
+        assertThat(error.path("status").asInt()).isEqualTo(429);
+        assertThat(error.path("error").asText()).isEqualTo("Too Many Requests");
+        assertThat(error.path("message").asText())
                 .contains("Too many execution requests");
-        assertThat(rejected.getBody().has("success")).isFalse();
+        assertThat(error.path("path").asText()).isEqualTo("/api/execute");
+        assertThat(Instant.parse(error.path("timestamp").asText())).isNotNull();
+        assertThat(error.has("success")).isFalse();
+        assertThat(error.has("language")).isFalse();
     }
 
     private ResponseEntity<JsonNode> execute(String token) {

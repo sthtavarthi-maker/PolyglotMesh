@@ -19,7 +19,9 @@ controlled concurrency and end-to-end quota enforcement. JavaScript (GraalJS),
 Python (GraalPy) and Java (JDK toolchain) execute for real, `GET /api/languages`
 reports capabilities, the execution endpoint is protected by per-client rate
 limits and bounded concurrency, and shutdown is graceful. Every other language
-answers `501` until its adapter exists.
+answers `501` until its adapter exists. Day 20 publishes an OpenAPI 3.1 document
+and Swagger UI for the public API and adds a contract suite that checks the
+document against the live responses.
 
 ## Stack
 
@@ -32,6 +34,7 @@ answers `501` until its adapter exists.
 | GraalVM Polyglot API | 23.1.12 (`org.graalvm.polyglot:polyglot`) |
 | Embedded languages | GraalJS 23.1.12 (`js-community`), GraalPy 23.1.12 (`python-community`) |
 | Java execution | JDK `javax.tools.JavaCompiler` + the JDK's own `java` launcher (no extra dependency) |
+| API documentation | springdoc-openapi 2.8.17 (OpenAPI 3.1 document + Swagger UI) |
 | Tests | JUnit 5, Mockito (via `spring-boot-starter-test`) |
 
 GraalJS, GraalPy and Java are available. TruffleRuby is deliberately **not** a
@@ -87,10 +90,37 @@ The service listens on **http://localhost:8080**.
 | GET | `/api/health` | Application health for the frontend and smoke tests | `{"status":"UP","application":"PolyglotMesh"}` |
 | GET | `/api/languages` | Read-only capability list | every language with `available` true/false |
 | POST | `/api/execute` | Unified execution endpoint | `200` with the execution result; `501` for a known language without an engine; `429` when over quota/busy; `413` for an oversized body; `400` for invalid input |
+| GET | `/v3/api-docs` | OpenAPI 3.1 document for the public `/api` contract | JSON specification |
+| GET | `/swagger-ui.html` | Interactive Swagger UI (redirects to `/swagger-ui/index.html`) | HTML documentation |
 | GET | `/actuator/health` | Actuator liveness/readiness | `{"status":"UP"}` |
 | GET | `/actuator/info` | Application and build metadata | app name/description plus `build` version and artifact |
+| GET | `/actuator/metrics` | Read-only Micrometer metrics | aggregate counters and timers |
 
-Only `health` and `info` actuator endpoints are exposed; health details are hidden.
+Only `health`, `info` and `metrics` actuator endpoints are exposed; health details
+are hidden. Actuator endpoints are deliberately absent from the OpenAPI document.
+
+## API documentation (OpenAPI / Swagger UI)
+
+The public API is documented with springdoc-openapi 2.8.17, which is built against
+Spring Boot 3.5.x and supports Java 21. The generated document follows OpenAPI 3.1.
+
+| Surface | Path | Notes |
+|---|---|---|
+| OpenAPI JSON | `/v3/api-docs` | Machine-readable contract used by the contract tests |
+| Swagger UI | `/swagger-ui.html` | Redirects to `/swagger-ui/index.html` |
+
+The document covers `POST /api/execute`, `GET /api/languages` and
+`GET /api/health`: request fields and validation limits, required fields, the
+`ExecutionStatus` values, every response field, and the `400`, `405`, `413`,
+`415`, `429`, `500` and `501` `ApiError` responses. The `429` response documents
+the `Retry-After` header. It states explicitly that only Java, Python and
+JavaScript execute and that Ruby, C, C++, Rust, Go and R return `501`. It also
+records the default 5 s guest timeout and the separate Java compile and run
+budgets. Actuator endpoints are excluded with `springdoc.show-actuator=false`.
+
+There is no authentication in this project yet, so the document declares no
+security scheme. Swagger UI is a documentation surface; restrict or disable it at
+the edge in a production deployment.
 
 ## Execution API
 
@@ -150,8 +180,9 @@ valid and the response is a real execution result, not an API error. For example
 | `INTERNAL_ERROR` | The server failed for a reason that is not the program's fault; the message is generic |
 
 API-level failures keep their existing HTTP status and `ApiError` shape:
-unknown language `400`, malformed JSON or validation failures `400`, oversized
-body `413`, known language without a runtime `501`, quota/concurrency `429`, and
+unknown language `400`, malformed JSON or validation failures `400`, unsupported
+method `405`, oversized body `413`, unsupported content type `415`, known language
+without a runtime `501`, quota/concurrency `429` (with `Retry-After`), and
 unexpected server failures `500`. None of those responses include a `success`,
 `output`, `stderr` or execution `status` field; they use the error shape instead.
 
@@ -397,7 +428,10 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
 | `spring.application.name` | `PolyglotMesh` |
 | `server.shutdown` | `graceful`; stop accepting new work and let in-flight executions finish |
 | `spring.lifecycle.timeout-per-shutdown-phase` | `45s`; upper bound for the graceful phase (covers a Java compile plus child run) |
-| `management.endpoints.web.exposure.include` | `health,info` |
+| `management.endpoints.web.exposure.include` | `health,info,metrics`; metrics is read-only aggregate data |
+| `springdoc.api-docs.path` | `/v3/api-docs`; OpenAPI document path |
+| `springdoc.swagger-ui.path` | `/swagger-ui.html`; Swagger UI shortcut (serves `/swagger-ui/index.html`) |
+| `springdoc.show-actuator` | `false`; actuator endpoints stay out of the public API document |
 | `spring.jackson.deserialization.fail-on-unknown-properties` | `true`; unknown JSON fields are rejected instead of ignored |
 | `polyglotmesh.security.max-request-bytes` | `1048576` (1 MiB); byte limit for a `POST /api/execute` body, enforced before JSON parsing |
 | `polyglotmesh.cors.allowed-origins` | `http://localhost:5173`, `http://127.0.0.1:5173` |
@@ -507,10 +541,11 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 | `JavaScriptExecutionIntegrationTest` | End-to-end `/api/execute`: JavaScript success/failure with `status`, separate stderr, stdin, and 501 for Ruby |
 | `PythonExecutionIntegrationTest` | End-to-end `/api/execute`: Python success, separate stderr, stdin, runtime errors with `status` |
 | `JavaExecutionIntegrationTest` | End-to-end `/api/execute`: Java success, separate stderr, stdin, compile failure with `COMPILE_ERROR`, and 501 for Ruby |
-| `ExecutionTimeoutIntegrationTest` | End-to-end runaway programs for JavaScript, Python and Java: the configured budget stops them with `TIMEOUT`, and a later execution still succeeds |
+| `ExecutionTimeoutIntegrationTest` | End-to-end runaway programs for JavaScript, Python and Java: the configured budget stops them with `TIMEOUT`, a later execution still succeeds, and every response matches the seven documented `ExecutionResponse` fields |
 | `ExecutionDiagnosticsIntegrationTest` | End-to-end classification of JavaScript/Python syntax errors, Java compile and runtime errors, compiler line numbers, absence of backend stack traces, and the 400/501 `ApiError` contract |
 | `ExecutionEngineBehaviourIntegrationTest` | End-to-end language constructs (variables, arithmetic, conditionals, loops, functions) for JavaScript, Python and Java; empty and multi-value stdin; multi-line output formatting; case-insensitive/trimmed language ids; the 501 matrix for all six unsupported languages; malformed language ids; and isolation of JavaScript globals, Python globals and Java static state between requests |
-| `ExecutionAdmissionAndConcurrencyIntegrationTest` | Controlled concurrency with two execution slots: four simultaneous JavaScript requests keep their own outputs, slots are released for later requests, and the ninth request over an eight-request quota gets `429` with `Retry-After` |
+| `ExecutionAdmissionAndConcurrencyIntegrationTest` | Controlled concurrency with two execution slots: four simultaneous JavaScript requests keep their own outputs, slots are released for later requests, and the ninth request over an eight-request quota gets `429` with `Retry-After` and the five-field `ApiError` body |
+| `ApiDocumentationIntegrationTest` | OpenAPI document availability and validity, public paths only, request/response/error schemas, required fields, documented status codes and `Retry-After`, Swagger UI, live success/stdin response shape, `400`/`405`/`415`/`501` error shapes, language availability and health |
 | `RequestIdFilterTest` | Correlation id generation, echo of well-formed ids, rejection of unsafe values, and MDC lifecycle/restoration |
 | `ExecutionTelemetryTest` | Counter and timer tags/durations; the log line carries metadata and request id but never program text |
 | `ObservabilityIntegrationTest` | End-to-end `X-Request-Id` generation/echo/replacement, execution counters and timers, and the exposed metrics endpoint |
@@ -519,6 +554,16 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 
 Recorded on the development machine; timings vary, functional results matter.
 
+- Day 20 (29 November 2026), `mvn -B -ntp clean verify`: **189 tests, 0 failures,
+  0 errors, 0 skipped**; `BUILD SUCCESS` in 4 min 00 s; jar written to `target/`.
+  The 14 new contract tests verify `/v3/api-docs` (OpenAPI 3.1, correct title and
+  version, only the three public paths, no actuator paths), the documented
+  request/response/error schemas and required fields, the documented
+  `200/400/405/413/415/429/500/501` statuses, the `Retry-After` header, Swagger
+  UI availability, a live JavaScript execution with standard input, the
+  `400`/`405`/`415`/`501` `ApiError` shapes, language availability and the health
+  contract. The `429` and timeout suites now also assert the documented
+  error/response shapes. No production defects were found.
 - Day 19 (29 November 2026), `mvn -B -ntp clean verify`: **175 tests, 0 failures,
   0 errors, 0 skipped**; `BUILD SUCCESS` in 4 min 15 s; jar written to `target/`.
   The 17 new tests exercise language constructs (variables, arithmetic,

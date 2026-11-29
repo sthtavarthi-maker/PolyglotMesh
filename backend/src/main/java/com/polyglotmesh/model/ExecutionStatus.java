@@ -1,5 +1,7 @@
 package com.polyglotmesh.model;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 /**
  * Classification of one execution outcome.
  *
@@ -9,6 +11,7 @@ package com.polyglotmesh.model;
  * failure. It is deliberately separate from the HTTP status: a program that
  * fails still produced a valid execution result and is returned with HTTP 200.</p>
  */
+@Schema(description = "Execution outcome classification")
 public enum ExecutionStatus {
 
     /** The program compiled (when applicable) and exited successfully. */

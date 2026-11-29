@@ -1,5 +1,6 @@
 package com.polyglotmesh.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 
 /**
@@ -9,7 +10,12 @@ import java.util.List;
  * client can render the full editor list and disable what this deployment
  * cannot run.</p>
  */
-public record LanguagesResponse(List<LanguageStatus> languages) {
+@Schema(description = "All product languages, including those without an installed runtime")
+public record LanguagesResponse(
+        @Schema(
+                description = "Languages in declaration order",
+                requiredMode = Schema.RequiredMode.REQUIRED)
+        List<LanguageStatus> languages) {
 
     public LanguagesResponse {
         languages = languages == null ? List.of() : List.copyOf(languages);

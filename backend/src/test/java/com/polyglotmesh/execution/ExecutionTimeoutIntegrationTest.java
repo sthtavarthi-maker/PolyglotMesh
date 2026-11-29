@@ -3,7 +3,9 @@ package com.polyglotmesh.execution;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -100,6 +102,11 @@ class ExecutionTimeoutIntegrationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         JsonNode body = response.getBody();
         assertThat(body).isNotNull();
+        Set<String> fields = new HashSet<>();
+        body.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactlyInAnyOrder(
+                "success", "language", "output", "error", "stderr", "status", "executionTimeMs");
+        assertThat(body.path("language").asText()).isEqualTo(language);
         assertThat(body.path("executionTimeMs").asLong()).isGreaterThanOrEqualTo(0);
         return body;
     }
