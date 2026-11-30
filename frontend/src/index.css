@@ -28,6 +28,10 @@
   --color-brand-deep: #1d4ed8;
   --color-accent: #34d3b5;
 
+  /* Execution status */
+  --color-success: #4ade80;
+  --color-danger: #f87171;
+
   --font-sans:
     'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
     sans-serif;
@@ -79,6 +83,8 @@
   --color-brand: #2563eb;
   --color-brand-strong: #1d4ed8;
   --color-brand-deep: #1e40af;
+  --color-success: #15803d;
+  --color-danger: #b91c1c;
 }
 
 @media (prefers-reduced-motion: reduce) {

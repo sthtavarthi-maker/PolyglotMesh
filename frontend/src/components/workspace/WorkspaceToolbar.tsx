@@ -9,35 +9,47 @@ type WorkspaceToolbarProps = {
   onLanguageChange: (id: LanguageId) => void
   theme: EditorTheme
   onThemeChange: (theme: EditorTheme) => void
+  onRun: () => void
+  isRunning: boolean
 }
 
 const NOTE_ID = 'execution-note'
-const DISABLED_REASON =
-  'Available once the execution service is connected'
+const DISABLED_REASON = 'Not implemented yet'
 
 /*
- * Action buttons are rendered disabled because no backend exists yet. The Run
- * button uses neutral styling rather than the brand colour on purpose: a bright
- * button would look runnable. Swap to the brand styles when execution lands.
+ * Save and Share are still disabled. Run is enabled only for languages with a
+ * real runtime and while no other program is running.
  */
 const secondaryButton =
   'inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-muted opacity-55 cursor-not-allowed'
-const primaryButton =
-  'inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-4 py-1.5 text-sm font-medium text-faint cursor-not-allowed'
+const primaryButtonBase =
+  'inline-flex items-center gap-1.5 rounded-lg border px-4 py-1.5 text-sm font-medium'
+const primaryButtonEnabled =
+  `${primaryButtonBase} border-brand-strong bg-brand-strong text-white hover:border-brand-deep hover:bg-brand-deep`
+const primaryButtonDisabled =
+  `${primaryButtonBase} border-line bg-raised text-faint cursor-not-allowed`
 
 /**
  * Compiler navigation bar: language, theme and run actions.
  *
- * The action buttons are intentionally disabled. There is no backend yet, so
- * enabling them would mean faking a run, a save or a share.
+ * Run sends the current editor contents and stdin to the backend for the three
+ * languages with a real runtime. Save and Share remain disabled.
  */
 export function WorkspaceToolbar({
   languageId,
   onLanguageChange,
   theme,
   onThemeChange,
+  onRun,
+  isRunning,
 }: WorkspaceToolbarProps) {
   const language = getLanguage(languageId)
+  const canRun = language.runtime !== null
+  const runTitle = !canRun
+    ? `${language.name} is editor-only: no runtime is integrated yet`
+    : isRunning
+      ? 'A program is already running'
+      : 'Run this program on the backend'
 
   return (
     <div className="border-line bg-surface/70 rounded-panel border">
@@ -100,10 +112,14 @@ export function WorkspaceToolbar({
 
           <button
             type="button"
-            disabled
-            title={DISABLED_REASON}
+            onClick={onRun}
+            disabled={!canRun || isRunning}
+            title={runTitle}
             aria-describedby={NOTE_ID}
-            className={primaryButton}
+            aria-busy={isRunning}
+            className={
+              canRun && !isRunning ? primaryButtonEnabled : primaryButtonDisabled
+            }
           >
             <svg
               viewBox="0 0 24 24"
@@ -118,7 +134,7 @@ export function WorkspaceToolbar({
                 strokeLinejoin="round"
               />
             </svg>
-            Run
+            {isRunning ? 'Running…' : 'Run'}
           </button>
         </div>
       </div>
@@ -128,8 +144,10 @@ export function WorkspaceToolbar({
         className="border-line/70 text-faint border-t px-3 py-2 text-[11px]"
       >
         {language.runtime === null
-          ? `${language.name} is editor-only: no runtime is integrated for it yet. Execution is not connected, so Run, Save and Share stay disabled.`
-          : 'Execution service not connected. Run, Save and Share stay disabled until the GraalVM backend is available.'}
+          ? `${language.name} is editor-only: no runtime is integrated for it yet. Run, Save and Share stay disabled.`
+          : isRunning
+            ? `Running ${language.name} on the backend…`
+            : 'Run sends the current code and standard input to the backend. Save and Share are still unavailable.'}
       </p>
     </div>
   )

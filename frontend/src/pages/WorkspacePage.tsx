@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Container } from '../components/layout/Container'
 import { EditorPane } from '../components/workspace/EditorPane'
@@ -11,6 +11,8 @@ import {
   getLanguage,
 } from '../data/languages'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import { ExecutionApiError, executeCode } from '../services/executionApi'
+import type { ExecutionState } from '../types/execution'
 import type { LanguageId } from '../types/language'
 import type { EditorTheme } from '../types/workspace'
 
@@ -35,12 +37,56 @@ export function WorkspacePage() {
   const [theme, setTheme] = useState<EditorTheme>('dark')
   const [drafts, setDrafts] = useState(createInitialDrafts)
   const [stdin, setStdin] = useState('')
+  const [execution, setExecution] = useState<ExecutionState>({ phase: 'idle' })
+  const requestIdRef = useRef(0)
 
   const language = getLanguage(languageId)
   const code = drafts[languageId]
 
   function updateCode(next: string) {
     setDrafts((current) => ({ ...current, [languageId]: next }))
+  }
+
+  function changeLanguage(next: LanguageId) {
+    // Invalidate any in-flight run so its result cannot appear under the new language.
+    requestIdRef.current += 1
+    setExecution({ phase: 'idle' })
+    setLanguageId(next)
+  }
+
+  async function runCode() {
+    if (language.runtime === null) {
+      return
+    }
+
+    const requestId = ++requestIdRef.current
+    setExecution({ phase: 'running' })
+
+    try {
+      const result = await executeCode({
+        language: languageId,
+        code: drafts[languageId],
+        input: stdin,
+      })
+
+      if (requestId === requestIdRef.current) {
+        setExecution({ phase: 'done', result })
+      }
+    } catch (error) {
+      if (requestId !== requestIdRef.current) {
+        return
+      }
+
+      setExecution({
+        phase: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Something went wrong while running the program.',
+        httpStatus:
+          error instanceof ExecutionApiError ? error.status : undefined,
+      })
+    }
   }
 
   return (
@@ -65,9 +111,11 @@ export function WorkspacePage() {
 
       <WorkspaceToolbar
         languageId={languageId}
-        onLanguageChange={setLanguageId}
+        onLanguageChange={changeLanguage}
         theme={theme}
         onThemeChange={setTheme}
+        onRun={() => void runCode()}
+        isRunning={execution.phase === 'running'}
       />
 
       <div
@@ -83,7 +131,7 @@ export function WorkspacePage() {
 
         <div className="flex min-w-0 flex-col gap-4">
           <InputPanel value={stdin} onChange={setStdin} />
-          <OutputPanel />
+          <OutputPanel execution={execution} />
         </div>
       </div>
     </Container>

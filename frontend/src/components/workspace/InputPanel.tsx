@@ -5,7 +5,7 @@ type InputPanelProps = {
   onChange: (value: string) => void
 }
 
-/** Program input (stdin). Stored locally; nothing is sent anywhere yet. */
+/** Program input (stdin). Sent with the current code when Run is pressed. */
 export function InputPanel({ value, onChange }: InputPanelProps) {
   return (
     <section className="border-line bg-surface rounded-panel flex h-40 min-w-0 flex-col overflow-hidden border">

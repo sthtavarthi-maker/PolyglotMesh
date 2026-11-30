@@ -40,9 +40,9 @@ defines them:
 
 | Language | Monaco language id | File | Indentation | Starter program | Execution backend |
 |---|---|---|---|---|---|
-| Java | `java` | `Main.java` | 4 spaces | `public class Main` with `System.out.println` | GraalVM JDK 21 (planned) |
-| Python | `python` | `main.py` | 4 spaces | `print("Hello PolyglotMesh!")` | GraalVM Polyglot / GraalPy (planned) |
-| JavaScript | `javascript` | `main.js` | 2 spaces | `console.log("Hello PolyglotMesh!")` | GraalVM Polyglot / GraalJS (planned) |
+| Java | `java` | `Main.java` | 4 spaces | `public class Main` with `System.out.println` | GraalVM JDK 21 (integrated) |
+| Python | `python` | `main.py` | 4 spaces | `print("Hello PolyglotMesh!")` | GraalVM Polyglot / GraalPy (integrated) |
+| JavaScript | `javascript` | `main.js` | 2 spaces | `console.log("Hello PolyglotMesh!")` | GraalVM Polyglot / GraalJS (integrated) |
 | Ruby | `ruby` | `main.rb` | 2 spaces | `puts` with string interpolation | Not integrated — editor only |
 | C | `c` | `main.c` | 4 spaces | `printf` inside `int main` | Not integrated — editor only |
 | C++ | `cpp` | `main.cpp` | 4 spaces | `cout` inside `int main` | Not integrated — editor only |
@@ -51,12 +51,13 @@ defines them:
 | R | `r` | `main.r` | 2 spaces | `print` of a string variable | Not integrated — editor only |
 
 **Editor support is not execution support.** Every entry has a Monaco mode, file extension,
-starter program and syntax highlighting, but nothing runs yet: the backend is not connected, so
-Run, Save and Share stay disabled for all nine languages. `runtime` in the language record names
-the engine a language is intended to use, or is `null` while it is editor-only. The workspace
-shows an "editor-only" note for those six languages instead of promising execution. Do not
-describe Ruby, C, C++, Rust, Go or R as runnable until their runtime integrations exist and are
-tested.
+starter program and syntax highlighting. Only Java, Python and JavaScript have a real backend
+runtime; their Run button is enabled. Ruby, C, C++, Rust, Go and R have `runtime: null`, so Run
+stays disabled and the workspace shows an "editor-only" note instead of promising execution. Do
+not describe those six as runnable until their runtime integrations exist and are tested.
+
+The execution target is configured with `VITE_API_BASE_URL` and defaults to
+`http://localhost:8080`. Start the backend before pressing Run.
 
 Monaco 0.57 registers `c` and `cpp` from the same C/C++ grammar (`cpp/register.js`), so C and C++
 share a tokenizer chunk while keeping distinct modes and file names. All nine ids were checked
@@ -109,6 +110,7 @@ declared in the `@theme` block of `src/index.css` and become utilities automatic
 | `--color-ink` / `--color-muted` / `--color-faint` | `text-ink` etc. | Text hierarchy |
 | `--color-brand` / `--color-brand-strong` / `--color-brand-deep` | `text-brand`, `bg-brand-strong` | Links, accents, buttons |
 | `--color-accent` | `text-accent` | Secondary accent |
+| `--color-success` / `--color-danger` | `text-success`, `text-danger` | Successful runs, errors and diagnostics |
 | `--radius-panel` | `rounded-panel` | Panel corners |
 
 The palette is dark-only for now; a theme switcher belongs to the workspace (Day 6). Every
@@ -124,8 +126,8 @@ colour combination used for text meets WCAG AA (4.5:1), verified with Lighthouse
 | `LanguageSelect` / `ThemeSelect` | Native selects, styled to match the tokens |
 | `EditorPane` | Editor panel: file name, Monaco surface, line count |
 | `CodeEditor` | Monaco wrapper (loaded lazily, see below) |
-| `InputPanel` | Program input (stdin) |
-| `OutputPanel` | Output area with an empty state |
+| `InputPanel` | Program input (stdin), sent with each Run |
+| `OutputPanel` | Run state, status badge, stdout, stderr, diagnostics and timing |
 | `PaneHeader` | Shared pane header |
 
 Behaviour implemented today:
@@ -136,10 +138,29 @@ Behaviour implemented today:
 - **Theme switching** retints the editor, input and output surfaces through the
   `.code-surface[data-theme]` custom-property overrides in `src/index.css`; the rest of the site
   stays dark.
-- **Run, Save and Share are disabled.** There is no backend, so they are rendered with neutral
-  styling and an explanatory note rather than pretending to work. For the six editor-only
-  languages the note states that no runtime is integrated for them yet.
-- **The output panel shows an empty state only** — never simulated program output.
+- **Run is connected to the backend** for Java, Python and JavaScript. It sends the current
+  draft plus the stdin panel to `POST /api/execute`, shows a running state, and renders stdout,
+  stderr, compiler/runtime diagnostics, the execution status and the elapsed time.
+- **Request failures are reported honestly.** Network failures, timeouts, `4xx`/`5xx` responses
+  and unreadable bodies appear as an error state with a status-specific hint instead of being
+  mixed into program output.
+- **Stale results cannot leak across languages.** Switching language invalidates any in-flight
+  request, so a slow response cannot render under a newly selected language.
+- **Save and Share remain disabled.** They are rendered with neutral styling and a note rather
+  than pretending to work.
+- **Run stays disabled for the six editor-only languages** and the note states that no runtime
+  is integrated for them yet.
+
+### Execution API
+
+`src/services/executionApi.ts` posts to `/api/execute` through `fetch`, with a 90-second
+`AbortController` timeout. The contract types live in `src/types/execution.ts`. The base URL is
+`import.meta.env.VITE_API_BASE_URL` or `http://localhost:8080` when it is unset.
+
+The backend returns HTTP `200` for program-level outcomes (success, syntax error, runtime error
+and timeout) with `success: false`, so those render as a normal result. Only request-level
+failures throw `ExecutionApiError`; `status === 0` means the backend was unreachable or the
+request timed out.
 
 ## Editor
 
@@ -167,10 +188,11 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
 
 ## Status
 
-Week 1, Day 8 — the compiler workspace runs on Monaco with nine language modes, per-language
+Week 3, Day 21 — the compiler workspace runs on Monaco with nine language modes, per-language
 starter programs, file extensions, tab sizes and independent drafts, plus dark / light editor
-themes. Java, Python and JavaScript are the three languages the backend is being built for;
-Ruby, C, C++, Rust, Go and R are editor-only for now and are labelled that way in the UI.
+themes. The Run button is connected to the backend for Java, Python and JavaScript: it sends the
+current code and stdin, then shows stdout, stderr, diagnostics, the execution status and the
+elapsed time. Ruby, C, C++, Rust, Go and R are editor-only and remain visibly disabled.
 
-**No code execution is implemented.** Nothing in this client talks to a backend yet; any output
-shown in the UI before backend integration is demonstration data.
+Save and Share are not implemented. Execution requires the backend at
+`http://localhost:8080` (or the configured `VITE_API_BASE_URL`).

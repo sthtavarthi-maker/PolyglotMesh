@@ -6,7 +6,7 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 3 — backend hardening in progress (Days 15–20).
+> **Project status:** Week 3 — frontend/backend integration (Day 21).
 > The REST backend executes Java, Python and JavaScript for real, reports available languages,
 > enforces rate/concurrency limits, validates and size-limits requests, bounds setup, execution,
 > compilation and Java run time separately, returns separate stdout/stderr with a status
@@ -14,8 +14,9 @@ judge is involved.
 > and structured outcome logs. Day 19 expands execution-engine reliability coverage across
 > language constructs, standard input, request isolation, controlled concurrency and quota
 > enforcement. Day 20 publishes an OpenAPI 3.1 document and Swagger UI and verifies the documented
-> contract with integration tests. The frontend is not wired to the backend yet; execution is
-> currently available through the REST API. The other six editor languages remain editor-only.
+> contract with integration tests. Day 21 connects the workspace Run button to `POST /api/execute`,
+> so the three supported languages can now be run from the UI with stdout, stderr, diagnostics,
+> status and timing shown. The other six editor languages remain editor-only.
 
 ---
 
@@ -93,7 +94,9 @@ npm install
 npm run dev      # http://localhost:5173
 ```
 
-See [`frontend/README.md`](frontend/README.md) for all frontend scripts and the `src/` layout.
+Start the backend first: the workspace Run button calls `http://localhost:8080/api/execute`
+(override with `VITE_API_BASE_URL`). See [`frontend/README.md`](frontend/README.md) for all
+frontend scripts and the `src/` layout.
 
 The verified local development environment (tool versions, known PATH issues, and how to re-check
 everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md).
@@ -128,10 +131,11 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 18 | Observability: request correlation ids, execution counters/timers by language and outcome, structured logs |
 | 19 | Execution engine reliability: language constructs, stdin, isolation, controlled concurrency and quota-enforcement tests |
 | 20 | API documentation: OpenAPI 3.1 document, Swagger UI and contract tests for execution, languages and errors |
+| 21 | Frontend integration: workspace Run calls `POST /api/execute` and renders status, stdout, stderr, diagnostics and timing |
 
-Week 2 is complete for the backend. Week 3 hardens it. Java, Python and JavaScript execute;
-Ruby, C, C++, Rust, Go and R remain editor-only and return an honest `501`. Further weekly plans
-are added as the project progresses.
+Week 2 is complete for the backend. Week 3 hardens it and connects the frontend. Java, Python and
+JavaScript execute from both the REST API and the workspace; Ruby, C, C++, Rust, Go and R remain
+editor-only and return an honest `501`. Further weekly plans are added as the project progresses.
 
 ## License
 
