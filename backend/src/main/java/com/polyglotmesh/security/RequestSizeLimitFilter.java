@@ -2,6 +2,7 @@ package com.polyglotmesh.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.polyglotmesh.dto.ApiError;
+import com.polyglotmesh.observability.RequestIdFilter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
@@ -17,9 +18,13 @@ import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -47,12 +52,18 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
 
     private final ObjectMapper objectMapper;
     private final int maxRequestBytes;
+    private final Set<String> allowedOrigins;
 
     public RequestSizeLimitFilter(
             ObjectMapper objectMapper,
-            @Value("${polyglotmesh.security.max-request-bytes:1048576}") int maxRequestBytes) {
+            @Value("${polyglotmesh.security.max-request-bytes:1048576}") int maxRequestBytes,
+            @Value("${polyglotmesh.cors.allowed-origins}") String allowedOrigins) {
         this.objectMapper = objectMapper;
         this.maxRequestBytes = Math.max(1, maxRequestBytes);
+        this.allowedOrigins = Arrays.stream(allowedOrigins.split(","))
+                .map(String::trim)
+                .filter(origin -> !origin.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     @Override
@@ -113,6 +124,7 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        applyCorsHeaders(request, response);
         ApiError error = new ApiError(
                 Instant.now(),
                 status.value(),
@@ -121,6 +133,27 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
                 request.getRequestURI());
         try (OutputStream output = response.getOutputStream()) {
             objectMapper.writeValue(output, error);
+        }
+    }
+
+    /**
+     * Adds the CORS headers this filter's early response would otherwise miss.
+     *
+     * <p>Spring MVC applies CORS inside the dispatcher, but this filter rejects
+     * an oversized body before the dispatcher runs. Without these headers a
+     * browser would block the 413 response and the client could not read the
+     * documented {@link ApiError}. Only configured origins are echoed.</p>
+     */
+    private void applyCorsHeaders(
+            HttpServletRequest request, HttpServletResponse response) {
+        response.addHeader(HttpHeaders.VARY, HttpHeaders.ORIGIN);
+
+        String origin = request.getHeader(HttpHeaders.ORIGIN);
+        if (origin != null && allowedOrigins.contains(origin)) {
+            response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            response.setHeader(
+                    HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS,
+                    RequestIdFilter.REQUEST_ID_HEADER);
         }
     }
 

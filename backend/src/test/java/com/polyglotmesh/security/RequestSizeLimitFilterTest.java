@@ -1,0 +1,91 @@
+package com.polyglotmesh.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+/**
+ * Covers the request-size guard's early 413 response.
+ *
+ * <p>The guard runs before Spring MVC, so it must add the CORS headers itself;
+ * otherwise a browser blocks the error and the client cannot read the
+ * {@code ApiError} body.</p>
+ */
+class RequestSizeLimitFilterTest {
+
+    private static final String VITE_ORIGIN = "http://localhost:5173";
+    private static final int MAX_BYTES = 64;
+
+    @Test
+    void oversizedBodyFromAllowedOriginKeepsTheResponseReadable() throws Exception {
+        RequestSizeLimitFilter filter = filter();
+        MockHttpServletRequest request = oversizedRequest();
+        request.addHeader(HttpHeaders.ORIGIN, VITE_ORIGIN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainCalled = new AtomicBoolean();
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) ->
+                chainCalled.set(true));
+
+        assertThat(chainCalled).isFalse();
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN))
+                .isEqualTo(VITE_ORIGIN);
+        assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS))
+                .isEqualTo("X-Request-Id");
+        assertThat(response.getHeader(HttpHeaders.VARY)).contains(HttpHeaders.ORIGIN);
+        assertThat(response.getContentAsString()).contains("64-byte limit");
+    }
+
+    @Test
+    void oversizedBodyFromUnknownOriginGetsNoAllowOriginHeader() throws Exception {
+        RequestSizeLimitFilter filter = filter();
+        MockHttpServletRequest request = oversizedRequest();
+        request.addHeader(HttpHeaders.ORIGIN, "http://untrusted.example");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+        });
+
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN)).isNull();
+        assertThat(response.getHeader(HttpHeaders.VARY)).contains(HttpHeaders.ORIGIN);
+    }
+
+    @Test
+    void bodyWithinTheLimitReachesTheFilterChain() throws Exception {
+        RequestSizeLimitFilter filter = filter();
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/execute");
+        request.setContentType("application/json");
+        request.setContent("{\"language\":\"javascript\",\"code\":\"1\"}"
+                .getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainCalled = new AtomicBoolean();
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) ->
+                chainCalled.set(true));
+
+        assertThat(chainCalled).isTrue();
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    private static RequestSizeLimitFilter filter() {
+        ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+        return new RequestSizeLimitFilter(objectMapper, MAX_BYTES, VITE_ORIGIN);
+    }
+
+    private static MockHttpServletRequest oversizedRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/execute");
+        request.setContentType("application/json");
+        request.setContent(("{\"language\":\"javascript\",\"code\":\""
+                + "x".repeat(MAX_BYTES) + "\"}").getBytes(StandardCharsets.UTF_8));
+        return request;
+    }
+}
