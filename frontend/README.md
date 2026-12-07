@@ -110,7 +110,7 @@ declared in the `@theme` block of `src/index.css` and become utilities automatic
 | `--color-ink` / `--color-muted` / `--color-faint` | `text-ink` etc. | Text hierarchy |
 | `--color-brand` / `--color-brand-strong` / `--color-brand-deep` | `text-brand`, `bg-brand-strong` | Links, accents, buttons |
 | `--color-accent` | `text-accent` | Secondary accent |
-| `--color-success` / `--color-danger` | `text-success`, `text-danger` | Successful runs, errors and diagnostics |
+| `--color-success` / `--color-danger` / `--color-warning` | `text-success`, `text-danger`, `text-warning` | Success, error/diagnostic and timeout states |
 | `--radius-panel` | `rounded-panel` | Panel corners |
 
 The palette is dark-only for now; a theme switcher belongs to the workspace (Day 6). Every
@@ -141,9 +141,25 @@ Behaviour implemented today:
 - **Run is connected to the backend** for Java, Python and JavaScript. It sends the current
   draft plus the stdin panel to `POST /api/execute`, shows a running state, and renders stdout,
   stderr, compiler/runtime diagnostics, the execution status and the elapsed time.
+- **Outcomes are labelled, not shouted.** `ExecutionStatus` values are mapped to friendly labels
+  and tones in `src/lib/executionPresentation.ts` (`Success`, `Compile error`, `Syntax error`,
+  `Runtime error`, `Timed out`, `Cancelled`, `Server error`). Failure banners explain what
+  happened; `SUCCESS` is never shown for a backend result with `success: false`.
+- **Output sections are separated and readable.** Standard output, standard error and the backend
+  diagnostic each get their own labelled block. Identical stderr and diagnostic text is shown
+  once, so Java runtime stack traces do not appear twice.
 - **Request failures are reported honestly.** Network failures, timeouts, `4xx`/`5xx` responses
   and unreadable bodies appear as an error state with a status-specific hint instead of being
   mixed into program output.
+- **Every run can be cleared.** A Clear action appears once a run has finished or failed and
+  returns the panel to the empty state; it is hidden while a program is running.
+- **Empty output is explained.** A successful program that printed nothing, and a failure with no
+  diagnostic, each get a specific empty-result message rather than a blank panel.
+- **Loading is explicit and Run is single-flight.** The toolbar, status badge and output panel
+  show a spinner while running, and Run is disabled until the result returns, so a double click
+  cannot submit the same program twice.
+- **Timing is formatted for reading.** Results show the backend's `executionTimeMs` in the footer,
+  as milliseconds below one second and seconds above it.
 - **Stale results cannot leak across languages.** Switching language invalidates any in-flight
   request, so a slow response cannot render under a newly selected language.
 - **Save and Share remain disabled.** They are rendered with neutral styling and a note rather
@@ -188,11 +204,13 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
 
 ## Status
 
-Week 3, Day 21 — the compiler workspace runs on Monaco with nine language modes, per-language
+Week 4, Day 23 — the compiler workspace runs on Monaco with nine language modes, per-language
 starter programs, file extensions, tab sizes and independent drafts, plus dark / light editor
 themes. The Run button is connected to the backend for Java, Python and JavaScript: it sends the
-current code and stdin, then shows stdout, stderr, diagnostics, the execution status and the
-elapsed time. Ruby, C, C++, Rust, Go and R are editor-only and remain visibly disabled.
+current code and stdin, then shows a labelled status badge, separate stdout/stderr/diagnostic
+blocks, execution time and a Clear action. Running programs show a spinner and cannot be submitted
+twice; empty and failed results have dedicated states. Ruby, C, C++, Rust, Go and R are
+editor-only and remain visibly disabled.
 
 Save and Share are not implemented. Execution requires the backend at
 `http://localhost:8080` (or the configured `VITE_API_BASE_URL`).

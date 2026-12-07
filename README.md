@@ -6,7 +6,7 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 3 — frontend/backend integration (Day 21).
+> **Project status:** Week 4 — execution UI and error presentation (Day 23).
 > The REST backend executes Java, Python and JavaScript for real, reports available languages,
 > enforces rate/concurrency limits, validates and size-limits requests, bounds setup, execution,
 > compilation and Java run time separately, returns separate stdout/stderr with a status
@@ -16,7 +16,11 @@ judge is involved.
 > enforcement. Day 20 publishes an OpenAPI 3.1 document and Swagger UI and verifies the documented
 > contract with integration tests. Day 21 connects the workspace Run button to `POST /api/execute`,
 > so the three supported languages can now be run from the UI with stdout, stderr, diagnostics,
-> status and timing shown. The other six editor languages remain editor-only.
+> status and timing shown. Day 22 verifies the browser-to-backend integration end to end, including
+> CORS, STDIN, timeouts, stale results and request-level errors, and fixes CORS on the early `413`
+> response. Day 23 labels outcomes, separates and de-duplicates output, explains empty and failed
+> results, formats execution time, adds a Clear action and prevents duplicate Run submissions.
+> The other six editor languages remain editor-only.
 
 ---
 
@@ -132,8 +136,10 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 19 | Execution engine reliability: language constructs, stdin, isolation, controlled concurrency and quota-enforcement tests |
 | 20 | API documentation: OpenAPI 3.1 document, Swagger UI and contract tests for execution, languages and errors |
 | 21 | Frontend integration: workspace Run calls `POST /api/execute` and renders status, stdout, stderr, diagnostics and timing |
+| 22 | Integration verification: browser-to-backend execution, CORS, STDIN, timeout, stale-result and request-error coverage; early `413` CORS fix |
+| 23 | Execution UI: friendly status labels, separated and de-duplicated output, empty/error states, spinner, duplicate-Run prevention, Clear action and formatted timing |
 
-Week 2 is complete for the backend. Week 3 hardens it and connects the frontend. Java, Python and
+Week 2 is complete for the backend. Weeks 3 and 4 connect and harden the frontend. Java, Python and
 JavaScript execute from both the REST API and the workspace; Ruby, C, C++, Rust, Go and R remain
 editor-only and return an honest `501`. Further weekly plans are added as the project progresses.
 

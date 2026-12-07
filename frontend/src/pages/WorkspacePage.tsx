@@ -54,6 +54,12 @@ export function WorkspacePage() {
     setLanguageId(next)
   }
 
+  function clearExecution() {
+    // A clear during a run also discards that run's result when it arrives.
+    requestIdRef.current += 1
+    setExecution({ phase: 'idle' })
+  }
+
   async function runCode() {
     if (language.runtime === null) {
       return
@@ -131,7 +137,7 @@ export function WorkspacePage() {
 
         <div className="flex min-w-0 flex-col gap-4">
           <InputPanel value={stdin} onChange={setStdin} />
-          <OutputPanel execution={execution} />
+          <OutputPanel execution={execution} onClear={clearExecution} />
         </div>
       </div>
     </Container>

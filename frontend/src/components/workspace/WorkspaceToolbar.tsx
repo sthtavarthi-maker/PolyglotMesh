@@ -2,6 +2,7 @@ import { getLanguage } from '../../data/languages'
 import type { LanguageId } from '../../types/language'
 import type { EditorTheme } from '../../types/workspace'
 import { LanguageSelect } from './LanguageSelect'
+import { Spinner } from './Spinner'
 import { ThemeSelect } from './ThemeSelect'
 
 type WorkspaceToolbarProps = {
@@ -48,7 +49,7 @@ export function WorkspaceToolbar({
   const runTitle = !canRun
     ? `${language.name} is editor-only: no runtime is integrated yet`
     : isRunning
-      ? 'A program is already running'
+      ? 'A program is already running. Wait for it to finish.'
       : 'Run this program on the backend'
 
   return (
@@ -121,19 +122,23 @@ export function WorkspaceToolbar({
               canRun && !isRunning ? primaryButtonEnabled : primaryButtonDisabled
             }
           >
-            <svg
-              viewBox="0 0 24 24"
-              className="size-4"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M8 5.5v13l10-6.5-10-6.5Z"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-            </svg>
+            {isRunning ? (
+              <Spinner className="size-4" />
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                className="size-4"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 5.5v13l10-6.5-10-6.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
             {isRunning ? 'Running…' : 'Run'}
           </button>
         </div>
@@ -146,7 +151,7 @@ export function WorkspaceToolbar({
         {language.runtime === null
           ? `${language.name} is editor-only: no runtime is integrated for it yet. Run, Save and Share stay disabled.`
           : isRunning
-            ? `Running ${language.name} on the backend…`
+            ? `Running ${language.name} on the backend. Run stays disabled until the result returns.`
             : 'Run sends the current code and standard input to the backend. Save and Share are still unavailable.'}
       </p>
     </div>
