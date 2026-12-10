@@ -6,7 +6,7 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 4 — execution UI and error presentation (Day 23).
+> **Project status:** Week 4 — execution history (Day 24).
 > The REST backend executes Java, Python and JavaScript for real, reports available languages,
 > enforces rate/concurrency limits, validates and size-limits requests, bounds setup, execution,
 > compilation and Java run time separately, returns separate stdout/stderr with a status
@@ -20,7 +20,10 @@ judge is involved.
 > CORS, STDIN, timeouts, stale results and request-level errors, and fixes CORS on the early `413`
 > response. Day 23 labels outcomes, separates and de-duplicates output, explains empty and failed
 > results, formats execution time, adds a Clear action and prevents duplicate Run submissions.
-> The other six editor languages remain editor-only.
+> Day 24 adds a browser-local execution history: completed runs are listed newest first, can be
+> reopened in the editor or run again, handle empty, corrupt and unavailable storage honestly, and
+> are capped at 20 entries. The backend stays stateless — there is still no authentication or
+> server-side history. The other six editor languages remain editor-only.
 
 ---
 
@@ -99,8 +102,8 @@ npm run dev      # http://localhost:5173
 ```
 
 Start the backend first: the workspace Run button calls `http://localhost:8080/api/execute`
-(override with `VITE_API_BASE_URL`). See [`frontend/README.md`](frontend/README.md) for all
-frontend scripts and the `src/` layout.
+(override with `VITE_API_BASE_URL`). Run `npm test` in `frontend/` for the Vitest suite. See
+[`frontend/README.md`](frontend/README.md) for all frontend scripts and the `src/` layout.
 
 The verified local development environment (tool versions, known PATH issues, and how to re-check
 everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md).
@@ -138,6 +141,7 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 21 | Frontend integration: workspace Run calls `POST /api/execute` and renders status, stdout, stderr, diagnostics and timing |
 | 22 | Integration verification: browser-to-backend execution, CORS, STDIN, timeout, stale-result and request-error coverage; early `413` CORS fix |
 | 23 | Execution UI: friendly status labels, separated and de-duplicated output, empty/error states, spinner, duplicate-Run prevention, Clear action and formatted timing |
+| 24 | Execution history: browser-local storage of completed runs, newest-first list, open in editor, run again, clear, empty/corrupt/unavailable-storage handling and tests |
 
 Week 2 is complete for the backend. Weeks 3 and 4 connect and harden the frontend. Java, Python and
 JavaScript execute from both the REST API and the workspace; Ruby, C, C++, Rust, Go and R remain

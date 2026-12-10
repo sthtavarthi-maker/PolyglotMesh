@@ -15,6 +15,7 @@ npm run dev      # start the Vite dev server on http://localhost:5173
 npm run build    # type-check (tsc -b) and bundle into dist/
 npm run preview  # serve the production build locally
 npm run lint     # run oxlint
+npm test         # run the Vitest suite once
 ```
 
 ## Landing Page
@@ -69,7 +70,7 @@ against `node_modules/monaco-editor/esm/vs/languages/definitions/`.
 src/
 ├── components/   Reusable presentational components
 ├── pages/        Route-level page components
-├── lib/          Third-party setup (Monaco loader, themes, workers)
+├── lib/          Formatting/presentation helpers, local history and third-party setup
 ├── services/     API clients and backend communication
 ├── hooks/        Custom React hooks
 ├── context/      React context providers
@@ -128,6 +129,7 @@ colour combination used for text meets WCAG AA (4.5:1), verified with Lighthouse
 | `CodeEditor` | Monaco wrapper (loaded lazily, see below) |
 | `InputPanel` | Program input (stdin), sent with each Run |
 | `OutputPanel` | Run state, status badge, stdout, stderr, diagnostics and timing |
+| `HistoryPanel` | Recent completed runs with Open, Run again and Clear actions |
 | `PaneHeader` | Shared pane header |
 
 Behaviour implemented today:
@@ -162,6 +164,10 @@ Behaviour implemented today:
   as milliseconds below one second and seconds above it.
 - **Stale results cannot leak across languages.** Switching language invalidates any in-flight
   request, so a slow response cannot render under a newly selected language.
+- **Completed runs are kept in this browser.** Every finished program run — success or failure —
+  is stored with its language, code, stdin, status, output, stderr, diagnostic and timing. The
+  History panel shows the newest first and can reopen a run in the editor, load and execute it
+  again, or clear the list. See [Execution history](#execution-history).
 - **Save and Share remain disabled.** They are rendered with neutral styling and a note rather
   than pretending to work.
 - **Run stays disabled for the six editor-only languages** and the note states that no runtime
@@ -177,6 +183,29 @@ The backend returns HTTP `200` for program-level outcomes (success, syntax error
 and timeout) with `success: false`, so those render as a normal result. Only request-level
 failures throw `ExecutionApiError`; `status === 0` means the backend was unreachable or the
 request timed out.
+
+### Execution history
+
+The backend is stateless and has no accounts, database or user identifiers, so there is no
+server-side history to query. Rather than inventing an identity system, the workspace keeps a
+small, clearly scoped history in this browser:
+
+- Storage key `polyglotmesh:execution-history:v1`, newest entry first, capped at **20 runs**.
+- Only completed program-level results are saved. Request-level failures (network errors,
+  request timeouts, `4xx`/`5xx` responses) stay in the output panel but are not recorded, because
+  no execution result exists.
+- **Open** restores a saved run's language, source, stdin and result without contacting the
+  backend. **Run again** sends the same source and stdin as a new execution, which is then
+  recorded as its own entry.
+- Invalid individual entries are skipped; corrupt JSON shows a warning and is replaced by the
+  next successful run. Unavailable storage shows a notice, and a full quota drops the oldest
+  entries until the new run fits.
+- The history is per browser profile, not per user: it is not synced or encrypted, and clearing
+  site data removes it. It stores full source and stdin, so do not paste secrets into the editor.
+  Server-side history belongs to the planned account work and is not implemented.
+
+The storage, validation and quota behaviour is covered by
+`src/lib/executionHistory.test.ts` (Vitest, no DOM required).
 
 ## Editor
 
@@ -200,17 +229,19 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
   mount, on the next task and on every `ResizeObserver` callback. It does not use
   `requestAnimationFrame`, because rAF never fires in a background tab.
 - `monaco-editor@0.57` ships a vulnerable `dompurify`; `package.json` pins the patched
-  `dompurify@^3.4.18` through `overrides` so `npm audit` stays clean.
+  `dompurify@^3.5.1` through `overrides` so `npm audit` stays clean.
 
 ## Status
 
-Week 4, Day 23 — the compiler workspace runs on Monaco with nine language modes, per-language
+Week 4, Day 24 — the compiler workspace runs on Monaco with nine language modes, per-language
 starter programs, file extensions, tab sizes and independent drafts, plus dark / light editor
 themes. The Run button is connected to the backend for Java, Python and JavaScript: it sends the
 current code and stdin, then shows a labelled status badge, separate stdout/stderr/diagnostic
 blocks, execution time and a Clear action. Running programs show a spinner and cannot be submitted
-twice; empty and failed results have dedicated states. Ruby, C, C++, Rust, Go and R are
-editor-only and remain visibly disabled.
+twice; empty and failed results have dedicated states. Completed runs are stored in this browser
+(newest first, 20 maximum), can be reopened in the editor or executed again, and can be cleared;
+the list survives a reload but not clearing site data. Ruby, C, C++, Rust, Go and R are editor-only
+and remain visibly disabled.
 
 Save and Share are not implemented. Execution requires the backend at
 `http://localhost:8080` (or the configured `VITE_API_BASE_URL`).

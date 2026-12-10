@@ -60,10 +60,29 @@ export const EXECUTION_STATUS_META: Record<ExecutionStatus, ExecutionStatusMeta>
   },
 }
 
+/**
+ * Used when a response carries a status this client does not know, e.g. when an
+ * older backend is running. The workspace must never crash or imply success in
+ * that case.
+ */
+const UNKNOWN_STATUS_META: ExecutionStatusMeta = {
+  label: 'Unknown result',
+  tone: 'neutral',
+  diagnosticLabel: 'Detail',
+  summary: 'The backend returned a status this client does not recognise.',
+}
+
 export function getExecutionStatusMeta(
-  status: ExecutionStatus,
+  status: string | null | undefined,
 ): ExecutionStatusMeta {
-  return EXECUTION_STATUS_META[status]
+  if (
+    status &&
+    Object.prototype.hasOwnProperty.call(EXECUTION_STATUS_META, status)
+  ) {
+    return EXECUTION_STATUS_META[status as ExecutionStatus]
+  }
+
+  return UNKNOWN_STATUS_META
 }
 
 type ToneClasses = {
@@ -126,4 +145,36 @@ export function formatExecutionTime(milliseconds: number): string {
 
   const seconds = milliseconds / 1000
   return `${seconds.toFixed(seconds < 10 ? 2 : 1)} s`
+}
+
+/** Short, human-readable age for a stored history entry. */
+export function formatHistoryTimestamp(
+  createdAt: string,
+  now: number = Date.now(),
+): string {
+  const timestamp = Date.parse(createdAt)
+  if (!Number.isFinite(timestamp)) {
+    return 'Unknown time'
+  }
+
+  const elapsed = Math.max(0, now - timestamp)
+
+  if (elapsed < 60_000) {
+    return 'Just now'
+  }
+
+  if (elapsed < 3_600_000) {
+    const minutes = Math.floor(elapsed / 60_000)
+    return `${minutes} min ago`
+  }
+
+  if (elapsed < 86_400_000) {
+    const hours = Math.floor(elapsed / 3_600_000)
+    return `${hours} h ago`
+  }
+
+  return new Date(timestamp).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  })
 }

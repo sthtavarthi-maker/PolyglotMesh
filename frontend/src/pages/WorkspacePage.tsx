@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Container } from '../components/layout/Container'
 import { EditorPane } from '../components/workspace/EditorPane'
+import { HistoryPanel } from '../components/workspace/HistoryPanel'
 import { InputPanel } from '../components/workspace/InputPanel'
 import { OutputPanel } from '../components/workspace/OutputPanel'
 import { WorkspaceToolbar } from '../components/workspace/WorkspaceToolbar'
@@ -11,6 +12,16 @@ import {
   getLanguage,
 } from '../data/languages'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import {
+  clearExecutionHistory,
+  historyEntryToResult,
+  readExecutionHistory,
+  recordExecution,
+} from '../lib/executionHistory'
+import type {
+  ExecutionHistoryEntry,
+  HistoryReadResult,
+} from '../lib/executionHistory'
 import { ExecutionApiError, executeCode } from '../services/executionApi'
 import type { ExecutionState } from '../types/execution'
 import type { LanguageId } from '../types/language'
@@ -38,6 +49,9 @@ export function WorkspacePage() {
   const [drafts, setDrafts] = useState(createInitialDrafts)
   const [stdin, setStdin] = useState('')
   const [execution, setExecution] = useState<ExecutionState>({ phase: 'idle' })
+  const [history, setHistory] = useState<HistoryReadResult>(() =>
+    readExecutionHistory(),
+  )
   const requestIdRef = useRef(0)
 
   const language = getLanguage(languageId)
@@ -60,20 +74,45 @@ export function WorkspacePage() {
     setExecution({ phase: 'idle' })
   }
 
-  async function runCode() {
-    if (language.runtime === null) {
+  async function runCode(overrides?: {
+    languageId: LanguageId
+    code: string
+    input: string
+  }) {
+    const targetId = overrides?.languageId ?? languageId
+    const targetLanguage = getLanguage(targetId)
+    if (targetLanguage.runtime === null) {
       return
     }
 
+    const codeToRun = overrides?.code ?? drafts[targetId]
+    const inputToRun = overrides?.input ?? stdin
     const requestId = ++requestIdRef.current
     setExecution({ phase: 'running' })
 
     try {
       const result = await executeCode({
-        language: languageId,
-        code: drafts[languageId],
-        input: stdin,
+        language: targetId,
+        code: codeToRun,
+        input: inputToRun,
       })
+
+      /*
+       * Record every completed response, including one that arrived after the
+       * user switched language. The run did happen, so the history is honest;
+       * only the visible output is protected from stale results.
+       */
+      const recorded = recordExecution({
+        language: targetId,
+        code: codeToRun,
+        input: inputToRun,
+        result,
+      })
+      setHistory((current) =>
+        recorded.entries
+          ? { entries: recorded.entries, error: null }
+          : { ...current, error: recorded.error },
+      )
 
       if (requestId === requestIdRef.current) {
         setExecution({ phase: 'done', result })
@@ -93,6 +132,46 @@ export function WorkspacePage() {
           error instanceof ExecutionApiError ? error.status : undefined,
       })
     }
+  }
+
+  /** Loads a stored run into the editor without executing it. */
+  function openHistoryEntry(entry: ExecutionHistoryEntry) {
+    const target = LANGUAGES.find((candidate) => candidate.id === entry.language)
+    if (!target) {
+      return
+    }
+
+    requestIdRef.current += 1
+    setLanguageId(target.id)
+    setDrafts((current) => ({ ...current, [target.id]: entry.code }))
+    setStdin(entry.input)
+    setExecution({ phase: 'done', result: historyEntryToResult(entry) })
+  }
+
+  /** Loads a stored run and executes the same code and stdin again. */
+  function rerunHistoryEntry(entry: ExecutionHistoryEntry) {
+    const target = LANGUAGES.find((candidate) => candidate.id === entry.language)
+    if (!target || target.runtime === null) {
+      return
+    }
+
+    setLanguageId(target.id)
+    setDrafts((current) => ({ ...current, [target.id]: entry.code }))
+    setStdin(entry.input)
+    void runCode({
+      languageId: target.id,
+      code: entry.code,
+      input: entry.input,
+    })
+  }
+
+  function clearHistory() {
+    const cleared = clearExecutionHistory()
+    setHistory((current) =>
+      cleared.ok
+        ? { entries: [], error: null }
+        : { ...current, error: cleared.error },
+    )
   }
 
   return (
@@ -138,6 +217,14 @@ export function WorkspacePage() {
         <div className="flex min-w-0 flex-col gap-4">
           <InputPanel value={stdin} onChange={setStdin} />
           <OutputPanel execution={execution} onClear={clearExecution} />
+          <HistoryPanel
+            entries={history.entries}
+            error={history.error}
+            isRunning={execution.phase === 'running'}
+            onOpen={openHistoryEntry}
+            onRerun={rerunHistoryEntry}
+            onClear={clearHistory}
+          />
         </div>
       </div>
     </Container>
