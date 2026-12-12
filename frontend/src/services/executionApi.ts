@@ -3,13 +3,9 @@ import type {
   ExecutionRequest,
   ExecutionResponse,
 } from '../types/execution'
+import { API_BASE_URL } from './apiBaseUrl'
 
-const DEFAULT_API_BASE_URL = 'http://localhost:8080'
 const REQUEST_TIMEOUT_MS = 90_000
-
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
-).replace(/\/+$/, '')
 
 /**
  * Request-level failure from the execution API.

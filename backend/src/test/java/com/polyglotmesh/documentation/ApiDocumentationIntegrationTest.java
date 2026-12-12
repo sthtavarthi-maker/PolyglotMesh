@@ -3,6 +3,7 @@ package com.polyglotmesh.documentation;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.polyglotmesh.executor.CodeExecutor;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -58,6 +59,9 @@ class ApiDocumentationIntegrationTest {
     @Autowired
     private TestRestTemplate restTemplate;
 
+    @Autowired
+    private List<CodeExecutor> executors;
+
     // ---------------------------------------------------------------------
     // OpenAPI document
     // ---------------------------------------------------------------------
@@ -78,7 +82,7 @@ class ApiDocumentationIntegrationTest {
         assertThat(document.path("info").path("title").asText()).isEqualTo("PolyglotMesh API");
         assertThat(document.path("info").path("version").asText()).isEqualTo("0.0.1-SNAPSHOT");
         assertThat(document.path("info").path("description").asText())
-                .contains("Java, Python and JavaScript")
+                .contains("Java, Python, JavaScript, C and C++")
                 .contains("return 501")
                 .contains("HTTP 200");
     }
@@ -318,13 +322,21 @@ class ApiDocumentationIntegrationTest {
         }
 
         assertThat(ids).containsExactlyElementsOf(LANGUAGE_IDS);
+
+        // Availability is a live capability check, so C and C++ must follow the
+        // registered executors rather than a hard-coded list. Languages without
+        // an adapter stay false.
+        Map<String, Boolean> expected = new LinkedHashMap<>();
+        LANGUAGE_IDS.forEach(id -> expected.put(id, false));
+        executors.forEach(executor ->
+                expected.put(executor.language().id(), executor.isAvailable()));
+
         assertThat(availability)
+                .containsAllEntriesOf(expected)
                 .containsEntry("java", true)
                 .containsEntry("python", true)
                 .containsEntry("javascript", true)
                 .containsEntry("ruby", false)
-                .containsEntry("c", false)
-                .containsEntry("cpp", false)
                 .containsEntry("rust", false)
                 .containsEntry("go", false)
                 .containsEntry("r", false);

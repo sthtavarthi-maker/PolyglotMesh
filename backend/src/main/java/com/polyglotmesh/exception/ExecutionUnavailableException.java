@@ -5,9 +5,9 @@ import com.polyglotmesh.model.Language;
 /**
  * Raised when a known language has no execution engine registered yet.
  *
- * <p>Week 2 starts with no engines at all, so every valid request gets this
- * response until the JavaScript, Python and Java adapters are added. This is a
- * deliberate "not available" answer, not simulated execution.</p>
+ * <p>Returned when a known language has no adapter, or when its runtime or
+ * toolchain is missing on this host. This is a deliberate "not available"
+ * answer, not simulated execution.</p>
  */
 public class ExecutionUnavailableException extends RuntimeException {
 

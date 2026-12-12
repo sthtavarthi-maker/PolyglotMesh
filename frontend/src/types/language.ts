@@ -9,6 +9,17 @@ export type LanguageId =
   | 'go'
   | 'r'
 
+/** One entry from `GET /api/languages`. */
+export type LanguageStatus = {
+  id: string
+  displayName: string
+  available: boolean
+}
+
+export type LanguagesResponse = {
+  languages: LanguageStatus[]
+}
+
 export type Language = {
   id: LanguageId
   /** Display name, e.g. "JavaScript". */

@@ -73,9 +73,9 @@ puts "Hello from #{name}!"
     name: 'C',
     monacoLanguage: 'c',
     fileName: 'main.c',
-    runtime: null,
+    runtime: 'Native gcc',
     description:
-      'C editing with preprocessor directives, types and comment highlighting.',
+      'Compile and run C with the host gcc toolchain when the backend reports it available.',
     tabSize: 4,
     insertSpaces: true,
     starterCode: `#include <stdio.h>
@@ -91,9 +91,9 @@ int main() {
     name: 'C++',
     monacoLanguage: 'cpp',
     fileName: 'main.cpp',
-    runtime: null,
+    runtime: 'Native g++',
     description:
-      'C++ editing with includes, streams and comment highlighting.',
+      'Compile and run C++ with the host g++ toolchain when the backend reports it available.',
     tabSize: 4,
     insertSpaces: true,
     starterCode: `#include <iostream>
@@ -159,4 +159,9 @@ export const DEFAULT_LANGUAGE_ID = LANGUAGES[0].id
 
 export function getLanguage(id: LanguageId): Language {
   return LANGUAGES.find((language) => language.id === id) ?? LANGUAGES[0]
+}
+
+/** Narrows a backend language id before indexing client-side availability. */
+export function isLanguageId(value: string): value is LanguageId {
+  return LANGUAGES.some((language) => language.id === value)
 }

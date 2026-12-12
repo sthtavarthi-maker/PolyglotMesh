@@ -10,11 +10,17 @@ import type {
   HistoryStorageError,
 } from '../../lib/executionHistory'
 import { HISTORY_LIMIT } from '../../lib/executionHistory'
+import type { LanguageId } from '../../types/language'
 import { PaneHeader } from './PaneHeader'
 
 type HistoryPanelProps = {
   entries: ExecutionHistoryEntry[]
   error: HistoryStorageError | null
+  /**
+   * Backend-confirmed availability, or null while the check is loading or has
+   * failed. A rerun is enabled only for a language confirmed available.
+   */
+  availableLanguages: Partial<Record<LanguageId, boolean>> | null
   isRunning: boolean
   onOpen: (entry: ExecutionHistoryEntry) => void
   onRerun: (entry: ExecutionHistoryEntry) => void
@@ -37,6 +43,7 @@ const headerButton =
 export function HistoryPanel({
   entries,
   error,
+  availableLanguages,
   isRunning,
   onOpen,
   onRerun,
@@ -93,6 +100,9 @@ export function HistoryPanel({
                   <HistoryRow
                     key={entry.id}
                     entry={entry}
+                    isAvailable={Boolean(
+                      availableLanguages?.[entry.language as LanguageId],
+                    )}
                     isRunning={isRunning}
                     onOpen={onOpen}
                     onRerun={onRerun}
@@ -113,11 +123,13 @@ export function HistoryPanel({
 
 function HistoryRow({
   entry,
+  isAvailable,
   isRunning,
   onOpen,
   onRerun,
 }: {
   entry: ExecutionHistoryEntry
+  isAvailable: boolean
   isRunning: boolean
   onOpen: (entry: ExecutionHistoryEntry) => void
   onRerun: (entry: ExecutionHistoryEntry) => void
@@ -177,11 +189,13 @@ function HistoryRow({
         <button
           type="button"
           onClick={() => onRerun(entry)}
-          disabled={!canUse || isRunning}
+          disabled={!canUse || !isAvailable || isRunning}
           title={
             isRunning
               ? 'A program is already running'
-              : 'Load this run and execute it again'
+              : !isAvailable
+                ? 'The backend has not confirmed this language is available'
+                : 'Load this run and execute it again'
           }
           className={smallButton}
         >

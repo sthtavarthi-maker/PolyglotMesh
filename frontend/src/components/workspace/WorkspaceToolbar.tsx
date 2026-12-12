@@ -11,6 +11,11 @@ type WorkspaceToolbarProps = {
   theme: EditorTheme
   onThemeChange: (theme: EditorTheme) => void
   onRun: () => void
+  canRun: boolean
+  /** Why Run is disabled, or null when the backend confirmed support. */
+  runBlockedReason: string | null
+  /** Extra explanation shown under the toolbar, or null when Run is usable. */
+  runNote: string | null
   isRunning: boolean
 }
 
@@ -33,8 +38,8 @@ const primaryButtonDisabled =
 /**
  * Compiler navigation bar: language, theme and run actions.
  *
- * Run sends the current editor contents and stdin to the backend for the three
- * languages with a real runtime. Save and Share remain disabled.
+ * Run is enabled only when the backend's live capability list confirms the
+ * selected language is executable. Save and Share remain disabled.
  */
 export function WorkspaceToolbar({
   languageId,
@@ -42,15 +47,17 @@ export function WorkspaceToolbar({
   theme,
   onThemeChange,
   onRun,
+  canRun,
+  runBlockedReason,
+  runNote,
   isRunning,
 }: WorkspaceToolbarProps) {
   const language = getLanguage(languageId)
-  const canRun = language.runtime !== null
-  const runTitle = !canRun
-    ? `${language.name} is editor-only: no runtime is integrated yet`
-    : isRunning
+  const runTitle =
+    runBlockedReason ??
+    (isRunning
       ? 'A program is already running. Wait for it to finish.'
-      : 'Run this program on the backend'
+      : 'Run this program on the backend')
 
   return (
     <div className="border-line bg-surface/70 rounded-panel border">
@@ -148,11 +155,10 @@ export function WorkspaceToolbar({
         id={NOTE_ID}
         className="border-line/70 text-faint border-t px-3 py-2 text-[11px]"
       >
-        {language.runtime === null
-          ? `${language.name} is editor-only: no runtime is integrated for it yet. Run, Save and Share stay disabled.`
-          : isRunning
-            ? `Running ${language.name} on the backend. Run stays disabled until the result returns.`
-            : 'Run sends the current code and standard input to the backend. Save and Share are still unavailable.'}
+        {isRunning
+          ? `Running ${language.name} on the backend. Run stays disabled until the result returns.`
+          : runNote ??
+            'Run sends the current code and standard input to the backend. Save and Share are still unavailable.'}
       </p>
     </div>
   )

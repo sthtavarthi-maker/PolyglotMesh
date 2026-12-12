@@ -19,7 +19,8 @@ public interface CodeExecutor {
     /**
      * Whether the backing runtime or toolchain is usable on this host right
      * now. A registered but unavailable executor produces 501, never a fake
-     * result. JavaScript, Python and Java implement real checks.
+     * result. Every adapter implements a real check: an engine lookup, a JDK
+     * toolchain probe, or native compiler discovery and a compile test.
      */
     boolean isAvailable();
 

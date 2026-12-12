@@ -22,6 +22,7 @@ command shown next to it.
 | 4 | Node.js | 20.19+ / 22.12+ | 25.7.0 | **Present** (non-LTS release) |
 | 5 | npm | bundled with Node | 11.10.1 | **Present** |
 | 6 | Git | any current | 2.53.0.windows.2 | **Present** |
+| 7 | GCC / G++ (C and C++) | C/C++ execution | 6.3.0 at `C:\MinGW\bin` | **Present** — not on `PATH`; found by the backend locator |
 
 ---
 
@@ -183,6 +184,25 @@ The GitHub CLI (`gh`) is **not installed**. It is not required: the project uses
 | Oracle JDK 25 | Installed — `C:\Program Files\Java\jdk-25` (unrelated to this project) |
 | winget | Installed — `C:\Users\Keerthana\AppData\Local\Microsoft\WindowsApps\winget.exe`, available if a tool install is approved |
 
+### GCC / G++ for C and C++ execution
+
+MinGW GCC/G++ **6.3.0** are installed at `C:\MinGW\bin` but are **not on `PATH`**:
+
+```powershell
+& 'C:\MinGW\bin\gcc.exe' --version
+# gcc.exe (MinGW.org GCC-6.3.0-1) 6.3.0
+
+& 'C:\MinGW\bin\g++.exe' --version
+# g++.exe (MinGW.org GCC-6.3.0-1) 6.3.0
+```
+
+The backend's `NativeCompilerLocator` finds them in that directory, verifies them by compiling
+and linking a trivial program, and prepends `C:\MinGW\bin` to the **child compiler's** `PATH`.
+That last step matters on Windows: MinGW's `cc1.exe` loads DLLs from its own directory, and a
+cleared `PATH` makes it exit with a DLL-not-found code (`0xC0000135`). The backend does not modify
+the machine's PATH. Programs are linked with `-static` so the executable itself does not need
+MinGW DLLs at run time.
+
 ---
 
 ## 8. Known Configuration Issues
@@ -196,8 +216,10 @@ the project owner's approval.
 | 2 | `mvn` not on PATH | Backend cannot be built with a plain `mvn` command | Add `C:\Users\Keerthana\.maven\apache-maven-3.9.16\bin` to the user PATH |
 | 3 | Stale PATH entry `C:\Program Files\Java\jdk-21\bin` | Directory does not exist; entry is dead weight | Remove the entry |
 | 4 | GraalVM installed but not on PATH; `GRAALVM_HOME` unset | Backend would run on JDK 17 (no polyglot) if launched by a plain `java` command | Set `GRAALVM_HOME`, add its `bin` to PATH, repoint `JAVA_HOME` |
+| 5 | GCC/G++ 6.3.0 at `C:\MinGW\bin` are not on PATH | Plain `gcc`/`g++` fail in a fresh shell; the backend works because its locator finds them and fixes the child `PATH` | Add `C:\MinGW\bin` to the user PATH if command-line compilation is also wanted |
 
-None of these block Week 1.
+None of these block Week 1. Issue 5 does not block C/C++ execution: the backend discovers the
+toolchain itself and only reports the languages unavailable when no working compiler is found.
 
 ---
 
@@ -225,6 +247,10 @@ where.exe java; where.exe javac; where.exe node; where.exe git
 # GraalVM presence
 & "E:\keerthana\graalvm\graalvm-jdk-21.0.12+7.1\bin\java.exe" -version
 & "E:\keerthana\graalvm\graalvm-jdk-21.0.12+7.1\bin\native-image.cmd" --version
+
+# Native C/C++ compilers
+& "C:\MinGW\bin\gcc.exe" --version
+& "C:\MinGW\bin\g++.exe" --version
 ```
 
 ---

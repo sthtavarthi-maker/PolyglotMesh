@@ -45,17 +45,19 @@ defines them:
 | Python | `python` | `main.py` | 4 spaces | `print("Hello PolyglotMesh!")` | GraalVM Polyglot / GraalPy (integrated) |
 | JavaScript | `javascript` | `main.js` | 2 spaces | `console.log("Hello PolyglotMesh!")` | GraalVM Polyglot / GraalJS (integrated) |
 | Ruby | `ruby` | `main.rb` | 2 spaces | `puts` with string interpolation | Not integrated — editor only |
-| C | `c` | `main.c` | 4 spaces | `printf` inside `int main` | Not integrated — editor only |
-| C++ | `cpp` | `main.cpp` | 4 spaces | `cout` inside `int main` | Not integrated — editor only |
+| C | `c` | `main.c` | 4 spaces | `printf` inside `int main` | Native `gcc` (when the backend reports it available) |
+| C++ | `cpp` | `main.cpp` | 4 spaces | `cout` inside `int main` | Native `g++` (when the backend reports it available) |
 | Rust | `rust` | `main.rs` | 4 spaces | `println!` inside `fn main` | Not integrated — editor only |
 | Go | `go` | `main.go` | 4 spaces, tab characters | `fmt.Println` inside `func main` | Not integrated — editor only |
 | R | `r` | `main.r` | 2 spaces | `print` of a string variable | Not integrated — editor only |
 
 **Editor support is not execution support.** Every entry has a Monaco mode, file extension,
-starter program and syntax highlighting. Only Java, Python and JavaScript have a real backend
-runtime; their Run button is enabled. Ruby, C, C++, Rust, Go and R have `runtime: null`, so Run
-stays disabled and the workspace shows an "editor-only" note instead of promising execution. Do
-not describe those six as runnable until their runtime integrations exist and are tested.
+starter program and syntax highlighting. Java, Python, JavaScript, C and C++ have real backend
+runtimes, but the frontend does not assume that: on load it reads `GET /api/languages` and enables
+Run only for a language the backend reports as `available: true`. While the check is loading or if
+it fails, Run stays disabled with an explanation. C and C++ are therefore runnable only on a
+backend with a working native compiler; Ruby, Rust, Go and R stay editor-only and visibly disabled.
+Do not describe a language as runnable until the backend confirms it.
 
 The execution target is configured with `VITE_API_BASE_URL` and defaults to
 `http://localhost:8080`. Start the backend before pressing Run.
@@ -140,9 +142,12 @@ Behaviour implemented today:
 - **Theme switching** retints the editor, input and output surfaces through the
   `.code-surface[data-theme]` custom-property overrides in `src/index.css`; the rest of the site
   stays dark.
-- **Run is connected to the backend** for Java, Python and JavaScript. It sends the current
-  draft plus the stdin panel to `POST /api/execute`, shows a running state, and renders stdout,
-  stderr, compiler/runtime diagnostics, the execution status and the elapsed time.
+- **Run requires backend-confirmed support.** The workspace fetches `GET /api/languages` on mount
+  and enables Run only for the selected language the backend marked available. Loading, verification
+  failure and unavailable languages each show an honest note instead of a working button. For a
+  confirmed language, Run sends the current draft plus the stdin panel to `POST /api/execute`,
+  shows a running state, and renders stdout, stderr, compiler/runtime diagnostics, the execution
+  status and the elapsed time.
 - **Outcomes are labelled, not shouted.** `ExecutionStatus` values are mapped to friendly labels
   and tones in `src/lib/executionPresentation.ts` (`Success`, `Compile error`, `Syntax error`,
   `Runtime error`, `Timed out`, `Cancelled`, `Server error`). Failure banners explain what
@@ -170,17 +175,24 @@ Behaviour implemented today:
   again, or clear the list. See [Execution history](#execution-history).
 - **Save and Share remain disabled.** They are rendered with neutral styling and a note rather
   than pretending to work.
-- **Run stays disabled for the six editor-only languages** and the note states that no runtime
-  is integrated for them yet.
+- **Run stays disabled for languages the backend reports unavailable**, including Ruby, Rust, Go
+  and R, and C/C++ on a host without a working compiler. The note names the language and says Run
+  stays disabled rather than implying it is broken.
 
 ### Execution API
 
 `src/services/executionApi.ts` posts to `/api/execute` through `fetch`, with a 90-second
 `AbortController` timeout. The contract types live in `src/types/execution.ts`. The base URL is
-`import.meta.env.VITE_API_BASE_URL` or `http://localhost:8080` when it is unset.
+`import.meta.env.VITE_API_BASE_URL` or `http://localhost:8080` when it is unset; it is shared
+through `src/services/apiBaseUrl.ts`.
 
-The backend returns HTTP `200` for program-level outcomes (success, syntax error, runtime error
-and timeout) with `success: false`, so those render as a normal result. Only request-level
+`src/services/languageApi.ts` reads `GET /api/languages` with a 10-second timeout and validates the
+shape before use. The workspace treats that list as authoritative: a language is runnable only
+when the backend says `available: true`. Malformed payloads, non-2xx responses, timeouts and an
+unreachable backend are reported as verification failures, and Run stays disabled.
+
+The backend returns HTTP `200` for program-level outcomes (success, compile/syntax error, runtime
+error and timeout) with `success: false`, so those render as a normal result. Only request-level
 failures throw `ExecutionApiError`; `status === 0` means the backend was unreachable or the
 request timed out.
 
@@ -196,7 +208,8 @@ small, clearly scoped history in this browser:
   no execution result exists.
 - **Open** restores a saved run's language, source, stdin and result without contacting the
   backend. **Run again** sends the same source and stdin as a new execution, which is then
-  recorded as its own entry.
+  recorded as its own entry; it is disabled unless the backend has confirmed that language is
+  currently available.
 - Invalid individual entries are skipped; corrupt JSON shows a warning and is replaced by the
   next successful run. Unavailable storage shows a notice, and a full quota drops the oldest
   entries until the new run fits.
@@ -233,15 +246,17 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
 
 ## Status
 
-Week 4, Day 24 — the compiler workspace runs on Monaco with nine language modes, per-language
+Week 4, Day 25 — the compiler workspace runs on Monaco with nine language modes, per-language
 starter programs, file extensions, tab sizes and independent drafts, plus dark / light editor
-themes. The Run button is connected to the backend for Java, Python and JavaScript: it sends the
-current code and stdin, then shows a labelled status badge, separate stdout/stderr/diagnostic
-blocks, execution time and a Clear action. Running programs show a spinner and cannot be submitted
-twice; empty and failed results have dedicated states. Completed runs are stored in this browser
-(newest first, 20 maximum), can be reopened in the editor or executed again, and can be cleared;
-the list survives a reload but not clearing site data. Ruby, C, C++, Rust, Go and R are editor-only
-and remain visibly disabled.
+themes. On load the workspace reads the backend's language capabilities and enables Run only for
+confirmed languages: Java, Python, JavaScript, C and C++ on a backend with a working toolchain.
+Run sends the current code and stdin, then shows a labelled status badge, separate
+stdout/stderr/diagnostic blocks, execution time and a Clear action. Running programs show a
+spinner and cannot be submitted twice; empty and failed results have dedicated states. Completed
+runs are stored in this browser (newest first, 20 maximum), can be reopened in the editor or
+executed again, and can be cleared; the list survives a reload but not clearing site data. Ruby,
+Rust, Go and R are editor-only and remain visibly disabled, and C/C++ are disabled with an
+explanation when the backend reports no compiler.
 
 Save and Share are not implemented. Execution requires the backend at
 `http://localhost:8080` (or the configured `VITE_API_BASE_URL`).

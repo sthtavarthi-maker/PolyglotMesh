@@ -23,12 +23,14 @@ public class OpenApiConfig {
                 .description("""
                         Multi-language code execution API.
 
-                        Java, Python and JavaScript execute for real. Ruby, C, C++, Rust, Go and R
+                        Java, Python, JavaScript, C and C++ execute for real. Ruby, Rust, Go and R
                         are recognised by GET /api/languages but return 501 until their runtime is
-                        installed. A program that compiles or runs unsuccessfully is still a valid
-                        execution result: POST /api/execute returns HTTP 200 and classifies the
-                        outcome in the `status` field. Request-level problems use the uniform
-                        ApiError body instead. No authentication scheme is currently required.
+                        installed. C and C++ require a working native compiler on the host; when it
+                        is missing, GET /api/languages reports the language as unavailable. A program
+                        that compiles or runs unsuccessfully is still a valid execution result:
+                        POST /api/execute returns HTTP 200 and classifies the outcome in the
+                        `status` field. Request-level problems use the uniform ApiError body instead.
+                        No authentication scheme is currently required.
                         """));
     }
 }

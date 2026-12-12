@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Container } from '../components/layout/Container'
 import { EditorPane } from '../components/workspace/EditorPane'
@@ -10,6 +10,7 @@ import {
   DEFAULT_LANGUAGE_ID,
   LANGUAGES,
   getLanguage,
+  isLanguageId,
 } from '../data/languages'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import {
@@ -23,6 +24,7 @@ import type {
   HistoryReadResult,
 } from '../lib/executionHistory'
 import { ExecutionApiError, executeCode } from '../services/executionApi'
+import { fetchLanguages } from '../services/languageApi'
 import type { ExecutionState } from '../types/execution'
 import type { LanguageId } from '../types/language'
 import type { EditorTheme } from '../types/workspace'
@@ -41,6 +43,15 @@ function createInitialDrafts(): Record<LanguageId, string> {
   )
 }
 
+/**
+ * Backend-confirmed language support. Run is enabled only in the ready state
+ * and only for a language the backend marked available.
+ */
+type LanguageSupport =
+  | { phase: 'loading' }
+  | { phase: 'ready'; available: Partial<Record<LanguageId, boolean>> }
+  | { phase: 'error'; message: string }
+
 export function WorkspacePage() {
   useDocumentTitle('Workspace')
 
@@ -52,10 +63,67 @@ export function WorkspacePage() {
   const [history, setHistory] = useState<HistoryReadResult>(() =>
     readExecutionHistory(),
   )
+  const [languageSupport, setLanguageSupport] = useState<LanguageSupport>({
+    phase: 'loading',
+  })
   const requestIdRef = useRef(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    fetchLanguages(controller.signal)
+      .then((languages) => {
+        if (controller.signal.aborted) {
+          return
+        }
+
+        const available: Partial<Record<LanguageId, boolean>> = {}
+        for (const item of languages) {
+          if (isLanguageId(item.id)) {
+            available[item.id] = item.available
+          }
+        }
+        setLanguageSupport({ phase: 'ready', available })
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) {
+          return
+        }
+        setLanguageSupport({
+          phase: 'error',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'The language check failed.',
+        })
+      })
+
+    return () => controller.abort()
+  }, [])
 
   const language = getLanguage(languageId)
   const code = drafts[languageId]
+  const languageIsAvailable =
+    languageSupport.phase === 'ready' &&
+    languageSupport.available[languageId] === true
+
+  const runBlockedReason =
+    languageSupport.phase === 'loading'
+      ? 'Checking backend language support. Run is disabled until the check finishes.'
+      : languageSupport.phase === 'error'
+        ? `Backend language support could not be verified. ${languageSupport.message}`
+        : languageIsAvailable
+          ? null
+          : `The backend reports ${language.name} is not available on this server.`
+
+  const runNote =
+    languageSupport.phase === 'loading'
+      ? 'Checking which languages this backend can run. Run stays disabled until the check finishes.'
+      : languageSupport.phase === 'error'
+        ? `Backend language support could not be verified: ${languageSupport.message} Run stays disabled.`
+        : languageIsAvailable
+          ? null
+          : `${language.name} is not available on this backend. Run stays disabled.`
 
   function updateCode(next: string) {
     setDrafts((current) => ({ ...current, [languageId]: next }))
@@ -80,8 +148,10 @@ export function WorkspacePage() {
     input: string
   }) {
     const targetId = overrides?.languageId ?? languageId
-    const targetLanguage = getLanguage(targetId)
-    if (targetLanguage.runtime === null) {
+    const targetIsAvailable =
+      languageSupport.phase === 'ready' &&
+      languageSupport.available[targetId] === true
+    if (!targetIsAvailable) {
       return
     }
 
@@ -151,7 +221,13 @@ export function WorkspacePage() {
   /** Loads a stored run and executes the same code and stdin again. */
   function rerunHistoryEntry(entry: ExecutionHistoryEntry) {
     const target = LANGUAGES.find((candidate) => candidate.id === entry.language)
-    if (!target || target.runtime === null) {
+    if (!target) {
+      return
+    }
+    const targetIsAvailable =
+      languageSupport.phase === 'ready' &&
+      languageSupport.available[target.id] === true
+    if (!targetIsAvailable) {
       return
     }
 
@@ -200,6 +276,9 @@ export function WorkspacePage() {
         theme={theme}
         onThemeChange={setTheme}
         onRun={() => void runCode()}
+        canRun={languageIsAvailable}
+        runBlockedReason={runBlockedReason}
+        runNote={runNote}
         isRunning={execution.phase === 'running'}
       />
 
@@ -220,6 +299,11 @@ export function WorkspacePage() {
           <HistoryPanel
             entries={history.entries}
             error={history.error}
+            availableLanguages={
+              languageSupport.phase === 'ready'
+                ? languageSupport.available
+                : null
+            }
             isRunning={execution.phase === 'running'}
             onOpen={openHistoryEntry}
             onRerun={rerunHistoryEntry}

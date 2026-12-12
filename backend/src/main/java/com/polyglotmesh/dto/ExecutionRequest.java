@@ -20,8 +20,8 @@ public record ExecutionRequest(
 
         @Schema(
                 description = """
-                        Language identifier. java, python and javascript execute for real;
-                        ruby, c, cpp, rust, go and r are recognised but return 501.
+                        Language identifier. java, python, javascript, c and cpp execute for
+                        real; ruby, rust, go and r are recognised but return 501.
                         """,
                 example = "javascript",
                 allowableValues = {

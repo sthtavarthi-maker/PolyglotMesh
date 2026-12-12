@@ -21,7 +21,10 @@ reports capabilities, the execution endpoint is protected by per-client rate
 limits and bounded concurrency, and shutdown is graceful. Every other language
 answers `501` until its adapter exists. Day 20 publishes an OpenAPI 3.1 document
 and Swagger UI for the public API and adds a contract suite that checks the
-document against the live responses.
+document against the live responses. Day 25 adds real C and C++ execution: a
+native compiler is discovered on `PATH` or in common install locations, verified
+by compiling and linking a trivial program, and then used to compile each request
+in a private directory and run the executable under an independent timeout.
 
 ## Stack
 
@@ -34,14 +37,17 @@ document against the live responses.
 | GraalVM Polyglot API | 23.1.12 (`org.graalvm.polyglot:polyglot`) |
 | Embedded languages | GraalJS 23.1.12 (`js-community`), GraalPy 23.1.12 (`python-community`) |
 | Java execution | JDK `javax.tools.JavaCompiler` + the JDK's own `java` launcher (no extra dependency) |
+| C / C++ execution | Host native compiler (`gcc` / `g++`, or Clang via configuration), verified at startup |
 | API documentation | springdoc-openapi 2.8.17 (OpenAPI 3.1 document + Swagger UI) |
 | Tests | JUnit 5, Mockito (via `spring-boot-starter-test`) |
 
-GraalJS, GraalPy and Java are available. TruffleRuby is deliberately **not** a
-dependency: its 23.1 runtime refuses to start on Windows (see
-[Current limitations](#current-limitations)), so Ruby answers `501` rather than
-pretending to run. C, C++, Rust, Go and R need external toolchains and stay
-editor-only.
+GraalJS, GraalPy and Java are always available. C and C++ execute when a working
+native compiler is present; the backend scans `PATH` and common install
+locations, then compiles a trivial program before reporting either language as
+available. TruffleRuby is deliberately **not** a dependency: its 23.1 runtime
+refuses to start on Windows (see [Current limitations](#current-limitations)), so
+Ruby answers `501` rather than pretending to run. Rust, Go and R still need
+toolchain integrations and remain editor-only.
 
 ## Local tool paths
 
@@ -113,10 +119,11 @@ The document covers `POST /api/execute`, `GET /api/languages` and
 `GET /api/health`: request fields and validation limits, required fields, the
 `ExecutionStatus` values, every response field, and the `400`, `405`, `413`,
 `415`, `429`, `500` and `501` `ApiError` responses. The `429` response documents
-the `Retry-After` header. It states explicitly that only Java, Python and
-JavaScript execute and that Ruby, C, C++, Rust, Go and R return `501`. It also
-records the default 5 s guest timeout and the separate Java compile and run
-budgets. Actuator endpoints are excluded with `springdoc.show-actuator=false`.
+the `Retry-After` header. It states that Java, Python, JavaScript, C and C++
+execute, that C and C++ depend on a working host compiler, and that Ruby, Rust,
+Go and R return `501`. It also records the default 5 s guest timeout and the
+separate Java/native compile and run budgets. Actuator endpoints are excluded
+with `springdoc.show-actuator=false`.
 
 There is no authentication in this project yet, so the document declares no
 security scheme. Swagger UI is a documentation surface; restrict or disable it at
@@ -189,9 +196,10 @@ unexpected server failures `500`. None of those responses include a `success`,
 ### Language discovery
 
 `GET /api/languages` lists all nine editor languages and whether this deployment
-can execute them. Availability comes from the bundled language provider classes
-and the JDK toolchain, not from a hard-coded promise; checking it does not start
-the GraalVM engine or a child JVM.
+can execute them. Availability comes from the bundled language provider classes,
+the JDK toolchain and a real native-compiler probe, not from a hard-coded promise.
+Checking it does not start the GraalVM engine or a child JVM; the native probe
+compiles a trivial program once per process and caches the result.
 
 ```json
 {
@@ -199,6 +207,8 @@ the GraalVM engine or a child JVM.
     {"id":"java","displayName":"Java","available":true},
     {"id":"javascript","displayName":"JavaScript","available":true},
     {"id":"python","displayName":"Python","available":true},
+    {"id":"c","displayName":"C","available":true},
+    {"id":"cpp","displayName":"C++","available":true},
     {"id":"ruby","displayName":"Ruby","available":false}
   ]
 }
@@ -206,7 +216,9 @@ the GraalVM engine or a child JVM.
 
 The real response contains all nine languages in editor order. Unavailable
 languages can still be sent to `/api/execute`; they answer `501` rather than
-silently substituting another runtime.
+silently substituting another runtime. On a host without a working C or C++
+compiler, the corresponding entry is `false` and the API returns `501` — it never
+reports a language as executable just because an adapter exists.
 
 ### JavaScript (executable)
 
@@ -289,6 +301,48 @@ backend, but it is
 write files and open network connections as the backend user. See
 [Current limitations](#current-limitations).
 
+### C and C++ (executable when a compiler is present)
+
+C and C++ use a host native compiler. By default the backend looks for `gcc` and
+`g++` on `PATH`, then checks `C:\MinGW\bin`, MSYS2, LLVM and the usual Unix
+directories. Configure an absolute path with
+`polyglotmesh.native.c-compiler` / `polyglotmesh.native.cpp-compiler` when the
+toolchain lives elsewhere. A configured path is used as-is: a typo reports the
+language unavailable instead of silently selecting a different compiler.
+
+Discovery is not just `--version`. The backend compiles and links a trivial
+program once per process, so an incomplete MinGW installation that launches
+`gcc.exe` but cannot run `cc1.exe` is rejected. The verified compiler is cached.
+
+Each request is compiled in a private temporary directory with
+`-fdiagnostics-color=never`, `-O2`, `-lm` and `-std=gnu11` (C) or `-std=gnu++14`
+(C++). On Windows the executable is linked with `-static`, so it does not need
+MinGW DLLs at run time. The compiler gets the shared 20 s compile budget; the
+resulting executable gets its own 10 s run budget. Standard input, stdout and
+stderr behave as normal process streams, and output line endings are normalised
+to `\n`.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    int first;
+    int second;
+    if (scanf("%d %d", &first, &second) != 2) {
+        return 1;
+    }
+    printf("%d\n", first + second);
+    return 0;
+}
+```
+
+A compiler rejection returns `COMPILE_ERROR` with the diagnostics in `error`; a
+non-zero exit returns `RUNTIME_ERROR` with stderr preserved. Compilation and
+execution timeout independently. Compiled programs run as child processes with a
+cleared environment and a private working directory, but this is **process
+isolation, not a security sandbox**: native code can read and write files and open
+network connections as the backend user.
+
 Validation limits (enforced before any executor is reached):
 
 | Field | Rule |
@@ -301,7 +355,7 @@ Current behaviour and status codes:
 
 | Situation | Status | Body |
 |---|---|---|
-| JavaScript, Python or Java request within quota | `200 OK` | `ExecutionResponse` with `status`; `success` is false for compile/runtime/timeout outcomes |
+| JavaScript, Python, Java, C or C++ request within quota | `200 OK` | `ExecutionResponse` with `status`; `success` is false for compile/runtime/timeout outcomes |
 | Valid request, known language without an engine | `501 Not Implemented` | `ApiError` explaining that no engine is available yet |
 | Client over its rate limit, or no execution slot free in time | `429 Too Many Requests` | `ApiError` plus a `Retry-After` header |
 | Unknown language id | `400 Bad Request` | `ApiError` listing the known ids |
@@ -311,12 +365,12 @@ Current behaviour and status codes:
 | Body over the byte limit | `413 Payload Too Large` | `ApiError` from the request-size guard |
 | Unexpected server failure | `500 Internal Server Error` | generic `ApiError`, details only in logs |
 
-As of Day 17 **JavaScript, Python and Java** execute. Ruby, C, C++, Rust, Go and
-R still return an honest `501` — no output is simulated for them. Ruby is blocked
-by TruffleRuby's lack of Windows support on this machine; C/C++/Rust/Go/R need
-external toolchains; the embedded engine only serves languages whose Truffle
-artifacts are present. `GET /api/languages` reports the same availability without
-probing each language with a real execution.
+As of Day 25 **JavaScript, Python, Java, C and C++** execute when their runtime or
+toolchain is present. Ruby, Rust, Go and R return an honest `501` — no output is
+simulated for them. Ruby is blocked by TruffleRuby's lack of Windows support on
+this machine; Rust, Go and R still need their own integrations. C and C++ are
+available only when the compiler probe succeeds, and `GET /api/languages` reports
+that real result.
 
 ## Security controls
 
@@ -332,6 +386,7 @@ for operating-system or container isolation.
 | GraalVM context | A fresh `Context` per request with explicit `allowAllAccess(false)`, `HostAccess.NONE`, host class lookup and loading disabled, `IOAccess.NONE`, and thread, process, native and environment access denied. GraalPy's Python-visible `os.environ`/`posix.environ` copies are cleared before guest code runs, because GraalPy's posix backend reads the host environment independently of `EnvironmentAccess.NONE`. Guest code cannot reach `Java.type`, `Polyglot`, files, sockets or process environment variables. |
 | Response headers | Execution responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. |
 | Java execution | Compiled in-process and run in a child JVM with a 128 MB heap, a cleared environment, a private working directory and a kill-on-timeout policy. This is **process isolation, not a security sandbox**: guest Java code can still read and write files and open network connections as the backend user. |
+| Native execution | C and C++ are compiled and linked by a verified local compiler, then run as a child process with a cleared environment, a private working directory and a kill-on-timeout policy. Compilation and execution have separate budgets. This is **process isolation, not a security sandbox**: native code can still access files and the network as the backend user. |
 
 Application-level validation protects the API contract and the backend process;
 it does **not** provide operating-system-level sandboxing. The GraalVM context
@@ -359,8 +414,8 @@ HTTP -> RequestIdFilter          (correlation id, MDC, X-Request-Id)
           +--> ExecutionTelemetry (counter + timer by language/status; structured log)
           |
           v
-        CodeExecutor             (one bean per language:
-          |                       JavaScriptExecutor, PythonExecutor, JavaExecutor)
+        CodeExecutor             (one bean per language: JavaScriptExecutor,
+          |                       PythonExecutor, JavaExecutor, CExecutor, CppExecutor)
           |
           +--> GraalVmSandbox  (fresh locked-down Context per request)
           |         |
@@ -368,6 +423,8 @@ HTTP -> RequestIdFilter          (correlation id, MDC, X-Request-Id)
           |       GraalVmEngine (one shared, lazily created polyglot Engine)
           |
           +--> JavaExecutionSandbox (javac on a bounded pool, program in a child JVM)
+          |
+          +--> NativeExecutionSandbox (verified gcc/g++, then a child executable)
                     |
                     v
         ExecutionResult       (internal) -> ExecutionResponse (API)
@@ -407,12 +464,18 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
   have independent budgets, running children and temp directories are tracked,
   timed-out compile directories are removed after a delay, and stale directories
   from a previous crash are swept at startup.
+- `NativeExecutionSandbox` resolves and verifies a native compiler
+  (`NativeCompilerLocator`), compiles C/C++ in a private directory on a bounded
+  pool, then runs the executable with an independent timeout. Windows builds are
+  statically linked, output/error text is capped, and temporary directories and
+  child processes are tracked for shutdown and stale-directory cleanup.
 - `LanguageController` exposes `GET /api/languages`; `ExecutionService` reports
   every product language with its real availability.
 - `JavaScriptExecutor` and `PythonExecutor` delegate to the GraalVM engine;
-  `JavaExecutor` delegates to the JDK toolchain. Availability is checked at
-  runtime, so a missing artifact or a JRE without `javax.tools` means an honest
-  `501`, never fake output.
+  `JavaExecutor` delegates to the JDK toolchain, and `CExecutor` / `CppExecutor`
+  delegate to the native sandbox. Availability is checked at runtime, so a
+  missing artifact, a JRE without `javax.tools`, or a missing/incomplete native
+  compiler means an honest `501`, never fake output.
 - Executors are injected as a list and indexed by `Language`; adding a language
   is a new bean, not a change to the controller or service.
 - `GlobalExceptionHandler` gives every error one JSON shape, adds
@@ -445,9 +508,14 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
 | `polyglotmesh.execution.rate-limit-window` | `1m`; fixed-window length |
 | `polyglotmesh.execution.max-concurrent-executions` | `4`; execution slots and sandbox worker threads |
 | `polyglotmesh.execution.acquire-timeout` | `2s`; how long a request waits for a slot before `429` |
-| `polyglotmesh.execution.compile-timeout` | `20s`; upper bound for compiling one Java program |
+| `polyglotmesh.execution.compile-timeout` | `20s`; upper bound for compiling one Java, C or C++ program |
 | `polyglotmesh.execution.java-execution-timeout` | `10s`; upper bound for running the compiled Java child JVM |
-| `polyglotmesh.execution.stale-work-dir-age` | `1h`; abandoned Java temp directories older than this are swept at startup |
+| `polyglotmesh.execution.stale-work-dir-age` | `1h`; abandoned Java/native temp directories older than this are swept at startup |
+| `polyglotmesh.native.c-compiler` | `gcc`; C compiler command or absolute path |
+| `polyglotmesh.native.cpp-compiler` | `g++`; C++ compiler command or absolute path |
+| `polyglotmesh.native.execution-timeout` | `10s`; upper bound for running a compiled C/C++ program |
+| `polyglotmesh.native.max-output-chars` | `100000`; stdout/stderr cap for native programs |
+| `polyglotmesh.native.max-error-chars` | `20000`; compiler diagnostic/runtime error cap |
 
 The timeouts are deliberately separate because they cover different work:
 
@@ -457,6 +525,8 @@ The timeouts are deliberately separate because they cover different work:
 | GraalVM guest execution | `5s` | ~32 ms warm (JavaScript), ~1.0 s warm (Python) |
 | Java compilation | `20s` | ~3 s for a trivial program; Week 2 saw 8–13 s under load |
 | Java child-JVM execution | `10s` | ~0.8 s warm |
+| Native compilation (C/C++) | `20s` | ~0.5–5 s for a small program on this host |
+| Native program execution | `10s` | milliseconds for the test programs |
 
 The setup budget is large because the first GraalPy context is expensive; it is
 not charged to the program, and guest code still gets only 5 s. Do not lower the
@@ -474,8 +544,8 @@ deployed origin to the property when there is a real need.
   artifact name. It is a safe way to confirm which build is running.
 - Shutdown is graceful: Spring stops accepting new requests, waits up to 45 s
   for in-flight executions, then tears down the context. `@PreDestroy` closes
-  tracked GraalVM contexts, kills any tracked child JVM and deletes tracked
-  temporary directories.
+  tracked GraalVM contexts, kills any tracked child JVM or native process and
+  deletes tracked temporary directories.
 - The GraalVM sandbox uses a fixed worker pool sized by
   `max-concurrent-executions`. It cannot create unbounded threads, and after
   shutdown new requests fail fast with "execution service is shutting down"
@@ -538,12 +608,15 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 | `GraalVmSandboxTest` | Real GraalJS runs: separate stdout/stderr, status classification (success, syntax, runtime, timeout, cancelled), runtime/syntax errors, host-access denial, timeout cancellation, output cap, stdin helpers, context isolation, rejection after shutdown |
 | `GraalVmPythonSandboxTest` | Real GraalPy runs: separate stdout/stderr, status classification, `input()`, runtime/syntax errors, host, file and environment denial, timeout cancellation, output cap, context isolation |
 | `JavaExecutionSandboxTest` | Real JDK compile/run: separate stdout/stderr, status classification (success, compile, runtime, timeout), `Scanner` stdin, custom/packaged entry class, compile diagnostics, runtime exception, non-zero exit, `System.exit` isolation, independent execution and compile timeouts, output cap, stale-directory sweep |
+| `NativeCompilerLocatorTest` | Unknown command, nonexistent absolute path and blank command fail closed; a present gcc is verified by the compile check |
+| `NativeExecutionSandboxTest` | Missing compiler never fakes a result; real C runs cover execution timeout, compile timeout, output truncation and temporary-directory cleanup |
+| `NativeExecutionIntegrationTest` | End-to-end C and C++ through `/api/execute`: Hello World, arithmetic, factorial, arrays, loops, stdin, `COMPILE_ERROR`, `RUNTIME_ERROR`; skipped honestly when `/api/languages` reports the compiler unavailable |
 | `JavaScriptExecutionIntegrationTest` | End-to-end `/api/execute`: JavaScript success/failure with `status`, separate stderr, stdin, and 501 for Ruby |
 | `PythonExecutionIntegrationTest` | End-to-end `/api/execute`: Python success, separate stderr, stdin, runtime errors with `status` |
 | `JavaExecutionIntegrationTest` | End-to-end `/api/execute`: Java success, separate stderr, stdin, compile failure with `COMPILE_ERROR`, and 501 for Ruby |
 | `ExecutionTimeoutIntegrationTest` | End-to-end runaway programs for JavaScript, Python and Java: the configured budget stops them with `TIMEOUT`, a later execution still succeeds, and every response matches the seven documented `ExecutionResponse` fields |
 | `ExecutionDiagnosticsIntegrationTest` | End-to-end classification of JavaScript/Python syntax errors, Java compile and runtime errors, compiler line numbers, absence of backend stack traces, and the 400/501 `ApiError` contract |
-| `ExecutionEngineBehaviourIntegrationTest` | End-to-end language constructs (variables, arithmetic, conditionals, loops, functions) for JavaScript, Python and Java; empty and multi-value stdin; multi-line output formatting; case-insensitive/trimmed language ids; the 501 matrix for all six unsupported languages; malformed language ids; and isolation of JavaScript globals, Python globals and Java static state between requests |
+| `ExecutionEngineBehaviourIntegrationTest` | End-to-end language constructs (variables, arithmetic, conditionals, loops, functions) for JavaScript, Python and Java; empty and multi-value stdin; multi-line output formatting; case-insensitive/trimmed language ids; the 501 matrix for the four languages still without an adapter; malformed language ids; and isolation of JavaScript globals, Python globals and Java static state between requests |
 | `ExecutionAdmissionAndConcurrencyIntegrationTest` | Controlled concurrency with two execution slots: four simultaneous JavaScript requests keep their own outputs, slots are released for later requests, and the ninth request over an eight-request quota gets `429` with `Retry-After` and the five-field `ApiError` body |
 | `ApiDocumentationIntegrationTest` | OpenAPI document availability and validity, public paths only, request/response/error schemas, required fields, documented status codes and `Retry-After`, Swagger UI, live success/stdin response shape, `400`/`405`/`415`/`501` error shapes, language availability and health |
 | `RequestIdFilterTest` | Correlation id generation, echo of well-formed ids, rejection of unsafe values, and MDC lifecycle/restoration |
@@ -554,6 +627,14 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 
 Recorded on the development machine; timings vary, functional results matter.
 
+- Day 25 (12 December 2026), `mvn test`: **209 tests, 0 failures, 0 errors,
+  0 skipped**; `BUILD SUCCESS` in 3 min 16 s. The new tests cover compiler
+  discovery (including fail-closed negative cases), real C/C++ compile/run,
+  Hello World, arithmetic, factorial, arrays, loops, stdin, `COMPILE_ERROR`,
+  `RUNTIME_ERROR`, execution and compile timeouts, output truncation and
+  temporary-directory cleanup. GCC/G++ 6.3.0 from `C:\MinGW\bin` were used;
+  `GET /api/languages` reported both languages available and the frontend Run
+  gate was verified against that response.
 - Day 20 (29 November 2026), `mvn -B -ntp clean verify`: **189 tests, 0 failures,
   0 errors, 0 skipped**; `BUILD SUCCESS` in 4 min 00 s; jar written to `target/`.
   The 14 new contract tests verify `/v3/api-docs` (OpenAPI 3.1, correct title and
@@ -639,8 +720,9 @@ Recorded on the development machine; timings vary, functional results matter.
 
 ## Current limitations
 
-- **JavaScript, Python and Java execute.** Ruby, C, C++, Rust, Go and R return
-  `501`; there is no simulated output for them.
+- **JavaScript, Python and Java execute; C and C++ execute when a working native
+  compiler is installed.** Ruby, Rust, Go and R return `501`; there is no
+  simulated output for them.
 - **Ruby is blocked on this Windows machine.** TruffleRuby 23.1 is a Linux/macOS
   runtime: language initialisation throws
   `UnsupportedOperationException: Unsupported operating system: Windows 11`
@@ -660,6 +742,12 @@ Recorded on the development machine; timings vary, functional results matter.
 - Generated class files live in a per-request temporary directory that is
   deleted after the run. A timed-out compile keeps its directory for 30 s before
   cleanup, and directories older than `stale-work-dir-age` are swept at startup.
+- C and C++ depend on the host toolchain. On the development machine GCC/G++
+  6.3.0 are installed at `C:\MinGW\bin` but are **not on `PATH`**; the locator
+  finds them there and puts that directory first on the compiler's `PATH` so
+  `cc1.exe` can load its DLLs. A missing or incomplete compiler produces a
+  truthful `available: false` and a `501`, not a fake result. Native code is
+  process-isolated only; it can access files and the network as the backend user.
 - Admission control is **in-memory and per instance**. The rate-limit key is the
   caller's remote address; forwarded headers are deliberately not trusted, so a
   deployment behind a proxy needs enforcement at the proxy or a verified client
@@ -697,5 +785,6 @@ Recorded on the development machine; timings vary, functional results matter.
   extension.
 - No authentication, database or persistence.
 - Standard input is language-idiomatic: `readLine()`/`readAll()` for JavaScript,
-  real `sys.stdin`/`input()` for Python, and the child's real `System.in` for
-  Java. Other languages will get their own bridge with their adapters.
+  real `sys.stdin`/`input()` for Python, the child's real `System.in` for Java,
+  and the process's real stdin for C/C++ (`scanf`, `std::cin`, ...). Other
+  languages will get their own bridge with their adapters.
