@@ -25,6 +25,9 @@ document against the live responses. Day 25 adds real C and C++ execution: a
 native compiler is discovered on `PATH` or in common install locations, verified
 by compiling and linking a trivial program, and then used to compile each request
 in a private directory and run the executable under an independent timeout.
+Day 26 extends the same native layer to Rust and Go (compiled with `rustc` and
+`go`) and R (interpreted by `Rscript`). Each language is available only when its
+own toolchain passes a real compile or script check on the host.
 
 ## Stack
 
@@ -38,16 +41,18 @@ in a private directory and run the executable under an independent timeout.
 | Embedded languages | GraalJS 23.1.12 (`js-community`), GraalPy 23.1.12 (`python-community`) |
 | Java execution | JDK `javax.tools.JavaCompiler` + the JDK's own `java` launcher (no extra dependency) |
 | C / C++ execution | Host native compiler (`gcc` / `g++`, or Clang via configuration), verified at startup |
+| Rust / Go execution | Host toolchain (`rustc` / `go`), verified by a real build |
+| R execution | Host interpreter (`Rscript`), verified by a real script run |
 | API documentation | springdoc-openapi 2.8.17 (OpenAPI 3.1 document + Swagger UI) |
 | Tests | JUnit 5, Mockito (via `spring-boot-starter-test`) |
 
-GraalJS, GraalPy and Java are always available. C and C++ execute when a working
-native compiler is present; the backend scans `PATH` and common install
-locations, then compiles a trivial program before reporting either language as
-available. TruffleRuby is deliberately **not** a dependency: its 23.1 runtime
-refuses to start on Windows (see [Current limitations](#current-limitations)), so
-Ruby answers `501` rather than pretending to run. Rust, Go and R still need
-toolchain integrations and remain editor-only.
+GraalJS, GraalPy and Java are always available. C, C++, Rust, Go and R execute
+when their own toolchain is present; the backend scans `PATH` and common install
+locations, then performs a real compile or script check before reporting a
+language as available. TruffleRuby is deliberately **not** a dependency: its
+23.1 runtime refuses to start on Windows (see
+[Current limitations](#current-limitations)), so Ruby answers `501` rather than
+pretending to run.
 
 ## Local tool paths
 
@@ -119,11 +124,11 @@ The document covers `POST /api/execute`, `GET /api/languages` and
 `GET /api/health`: request fields and validation limits, required fields, the
 `ExecutionStatus` values, every response field, and the `400`, `405`, `413`,
 `415`, `429`, `500` and `501` `ApiError` responses. The `429` response documents
-the `Retry-After` header. It states that Java, Python, JavaScript, C and C++
-execute, that C and C++ depend on a working host compiler, and that Ruby, Rust,
-Go and R return `501`. It also records the default 5 s guest timeout and the
-separate Java/native compile and run budgets. Actuator endpoints are excluded
-with `springdoc.show-actuator=false`.
+the `Retry-After` header. It states that Java, Python, JavaScript, C, C++, Rust,
+Go and R execute when their runtime or toolchain is present, and that Ruby
+returns `501`. It also records the default 5 s guest timeout and the separate
+Java/native compile and run budgets. Actuator endpoints are excluded with
+`springdoc.show-actuator=false`.
 
 There is no authentication in this project yet, so the document declares no
 security scheme. Swagger UI is a documentation surface; restrict or disable it at
@@ -197,9 +202,10 @@ unexpected server failures `500`. None of those responses include a `success`,
 
 `GET /api/languages` lists all nine editor languages and whether this deployment
 can execute them. Availability comes from the bundled language provider classes,
-the JDK toolchain and a real native-compiler probe, not from a hard-coded promise.
-Checking it does not start the GraalVM engine or a child JVM; the native probe
-compiles a trivial program once per process and caches the result.
+the JDK toolchain and a real native-toolchain probe, not from a hard-coded
+promise. Checking it does not start the GraalVM engine or a child JVM; a native
+probe compiles a trivial program (or runs a trivial R script) once per process and
+caches the result, including a negative one.
 
 ```json
 {
@@ -209,15 +215,19 @@ compiles a trivial program once per process and caches the result.
     {"id":"python","displayName":"Python","available":true},
     {"id":"c","displayName":"C","available":true},
     {"id":"cpp","displayName":"C++","available":true},
+    {"id":"rust","displayName":"Rust","available":false},
+    {"id":"go","displayName":"Go","available":false},
+    {"id":"r","displayName":"R","available":false},
     {"id":"ruby","displayName":"Ruby","available":false}
   ]
 }
 ```
 
-The real response contains all nine languages in editor order. Unavailable
-languages can still be sent to `/api/execute`; they answer `501` rather than
-silently substituting another runtime. On a host without a working C or C++
-compiler, the corresponding entry is `false` and the API returns `501` — it never
+The example reflects the development machine, where Rust, Go and R are not
+installed. The real response always contains all nine languages in editor order.
+Unavailable languages can still be sent to `/api/execute`; they answer `501`
+rather than silently substituting another runtime. On a host without a working
+toolchain, the corresponding entry is `false` and the API returns `501` — it never
 reports a language as executable just because an adapter exists.
 
 ### JavaScript (executable)
@@ -343,6 +353,73 @@ cleared environment and a private working directory, but this is **process
 isolation, not a security sandbox**: native code can read and write files and open
 network connections as the backend user.
 
+### Rust and Go (executable when their toolchains are present)
+
+Rust is compiled with `rustc` and Go with the `go` command. The defaults are
+`polyglotmesh.native.rust-compiler=rustc` and
+`polyglotmesh.native.go-compiler=go`; set an absolute path for a non-standard
+installation. Besides `PATH`, the locator checks `%USERPROFILE%\.cargo\bin` for
+Rust and `C:\Program Files\Go\bin`, `C:\Go\bin` and `/usr/local/go/bin` for Go.
+
+Availability is a real build, not just `--version`. A Rust installation without a
+working linker, or a Go installation whose build cache is unusable, fails the
+probe and is reported unavailable. The verified toolchain is cached.
+
+Each Rust request runs `rustc -O` on `main.rs` and executes the result. Each Go
+request runs `go build -o program main.go` in a private directory with its own
+`GOCACHE`, `GOPATH` and `GOTMPDIR`; `GO111MODULE=off` and `CGO_ENABLED=0` keep the
+build independent of the host's module configuration and C compiler. Both use the
+shared 20 s compile budget and the independent 10 s run budget. Compiler
+rejections are `COMPILE_ERROR`; non-zero program exits are `RUNTIME_ERROR`.
+
+```go
+package main
+
+import (
+    "bufio"
+    "fmt"
+    "os"
+    "strconv"
+    "strings"
+)
+
+func main() {
+    line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+    fields := strings.Fields(line)
+    first, _ := strconv.Atoi(fields[0])
+    second, _ := strconv.Atoi(fields[1])
+    fmt.Println(first + second)
+}
+```
+
+### R (executable when Rscript is present)
+
+R is interpreted by `Rscript`; configure it with
+`polyglotmesh.native.r-interpreter` (default `Rscript`). On Windows the locator
+also checks each installed `R-*` directory under `C:\Program Files\R`. The probe
+executes a trivial script, so a broken installation is reported unavailable.
+
+A request runs `Rscript --vanilla main.R` in a private directory, with standard
+input, stdout and stderr connected to the normal process streams. Because there is
+no separate compile step, source and syntax problems surface as `RUNTIME_ERROR`
+with the interpreter's diagnostics, while a non-zero exit is also
+`RUNTIME_ERROR`. The 10 s run budget includes interpreter startup.
+
+```r
+line <- readLines("stdin", n = 1, warn = FALSE)
+values <- as.integer(strsplit(trimws(line), "\\s+")[[1]])
+cat(values[1] + values[2], "\n", sep = "")
+```
+
+### Native toolchain availability on this machine
+
+Rust, Go and R are **not installed** on the development machine, so the backend
+correctly reports `rust`, `go` and `r` as unavailable and those languages return
+`501` there. The adapters, discovery rules and command construction are covered by
+tests; the end-to-end execution tests skip themselves when `/api/languages` says a
+toolchain is missing. Installing any of those toolchains makes the language
+available after the next backend start, with no code change.
+
 Validation limits (enforced before any executor is reached):
 
 | Field | Rule |
@@ -365,12 +442,12 @@ Current behaviour and status codes:
 | Body over the byte limit | `413 Payload Too Large` | `ApiError` from the request-size guard |
 | Unexpected server failure | `500 Internal Server Error` | generic `ApiError`, details only in logs |
 
-As of Day 25 **JavaScript, Python, Java, C and C++** execute when their runtime or
-toolchain is present. Ruby, Rust, Go and R return an honest `501` — no output is
-simulated for them. Ruby is blocked by TruffleRuby's lack of Windows support on
-this machine; Rust, Go and R still need their own integrations. C and C++ are
-available only when the compiler probe succeeds, and `GET /api/languages` reports
-that real result.
+As of Day 26 **JavaScript, Python, Java, C, C++, Rust, Go and R** execute when
+their runtime or toolchain is present. Ruby returns an honest `501` — no output is
+simulated for it. Ruby is blocked by TruffleRuby's lack of Windows support on this
+machine. Each native language is available only when its own compile or script
+probe succeeds, and `GET /api/languages` reports that real result; on this host
+Rust, Go and R are not installed and therefore report `false`.
 
 ## Security controls
 
@@ -386,7 +463,7 @@ for operating-system or container isolation.
 | GraalVM context | A fresh `Context` per request with explicit `allowAllAccess(false)`, `HostAccess.NONE`, host class lookup and loading disabled, `IOAccess.NONE`, and thread, process, native and environment access denied. GraalPy's Python-visible `os.environ`/`posix.environ` copies are cleared before guest code runs, because GraalPy's posix backend reads the host environment independently of `EnvironmentAccess.NONE`. Guest code cannot reach `Java.type`, `Polyglot`, files, sockets or process environment variables. |
 | Response headers | Execution responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. |
 | Java execution | Compiled in-process and run in a child JVM with a 128 MB heap, a cleared environment, a private working directory and a kill-on-timeout policy. This is **process isolation, not a security sandbox**: guest Java code can still read and write files and open network connections as the backend user. |
-| Native execution | C and C++ are compiled and linked by a verified local compiler, then run as a child process with a cleared environment, a private working directory and a kill-on-timeout policy. Compilation and execution have separate budgets. This is **process isolation, not a security sandbox**: native code can still access files and the network as the backend user. |
+| Native execution | C, C++, Rust and Go are compiled and linked by a verified local toolchain, then run as a child process; R is run by the verified `Rscript` interpreter. Every case uses a cleared environment, a private working directory and a kill-on-timeout policy. Compilation (when present) and execution have separate budgets. This is **process isolation, not a security sandbox**: native and interpreted code can still access files and the network as the backend user. |
 
 Application-level validation protects the API contract and the backend process;
 it does **not** provide operating-system-level sandboxing. The GraalVM context
@@ -415,7 +492,8 @@ HTTP -> RequestIdFilter          (correlation id, MDC, X-Request-Id)
           |
           v
         CodeExecutor             (one bean per language: JavaScriptExecutor,
-          |                       PythonExecutor, JavaExecutor, CExecutor, CppExecutor)
+          |                       PythonExecutor, JavaExecutor, CExecutor, CppExecutor,
+          |                       RustExecutor, GoExecutor, RExecutor)
           |
           +--> GraalVmSandbox  (fresh locked-down Context per request)
           |         |
@@ -424,8 +502,8 @@ HTTP -> RequestIdFilter          (correlation id, MDC, X-Request-Id)
           |
           +--> JavaExecutionSandbox (javac on a bounded pool, program in a child JVM)
           |
-          +--> NativeExecutionSandbox (verified gcc/g++, then a child executable)
-                    |
+          +--> NativeExecutionSandbox (verified gcc/g++/rustc/go/Rscript,
+                    |                  compiled program or interpreted script)
                     v
         ExecutionResult       (internal) -> ExecutionResponse (API)
 
@@ -464,18 +542,21 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
   have independent budgets, running children and temp directories are tracked,
   timed-out compile directories are removed after a delay, and stale directories
   from a previous crash are swept at startup.
-- `NativeExecutionSandbox` resolves and verifies a native compiler
-  (`NativeCompilerLocator`), compiles C/C++ in a private directory on a bounded
-  pool, then runs the executable with an independent timeout. Windows builds are
-  statically linked, output/error text is capped, and temporary directories and
-  child processes are tracked for shutdown and stale-directory cleanup.
+- `NativeExecutionSandbox` resolves and verifies a native toolchain
+  (`NativeCompilerLocator` plus the per-language `NativeToolchain` profiles),
+  compiles C/C++/Rust/Go in a private directory on a bounded pool, and runs
+  interpreted R with `Rscript`. Compiled programs then run with an independent
+  timeout. Windows C/C++ builds are statically linked, output/error text is capped,
+  and temporary directories and child processes are tracked for shutdown and
+  stale-directory cleanup.
 - `LanguageController` exposes `GET /api/languages`; `ExecutionService` reports
   every product language with its real availability.
 - `JavaScriptExecutor` and `PythonExecutor` delegate to the GraalVM engine;
-  `JavaExecutor` delegates to the JDK toolchain, and `CExecutor` / `CppExecutor`
-  delegate to the native sandbox. Availability is checked at runtime, so a
-  missing artifact, a JRE without `javax.tools`, or a missing/incomplete native
-  compiler means an honest `501`, never fake output.
+  `JavaExecutor` delegates to the JDK toolchain, and `CExecutor`, `CppExecutor`,
+  `RustExecutor`, `GoExecutor` / `RExecutor` delegate to the native sandbox.
+  Availability is checked at runtime, so a missing artifact, a JRE without
+  `javax.tools`, or a missing/incomplete native toolchain means an honest `501`,
+  never fake output.
 - Executors are injected as a list and indexed by `Language`; adding a language
   is a new bean, not a change to the controller or service.
 - `GlobalExceptionHandler` gives every error one JSON shape, adds
@@ -508,12 +589,15 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
 | `polyglotmesh.execution.rate-limit-window` | `1m`; fixed-window length |
 | `polyglotmesh.execution.max-concurrent-executions` | `4`; execution slots and sandbox worker threads |
 | `polyglotmesh.execution.acquire-timeout` | `2s`; how long a request waits for a slot before `429` |
-| `polyglotmesh.execution.compile-timeout` | `20s`; upper bound for compiling one Java, C or C++ program |
+| `polyglotmesh.execution.compile-timeout` | `20s`; upper bound for compiling one Java, C, C++, Rust or Go program |
 | `polyglotmesh.execution.java-execution-timeout` | `10s`; upper bound for running the compiled Java child JVM |
 | `polyglotmesh.execution.stale-work-dir-age` | `1h`; abandoned Java/native temp directories older than this are swept at startup |
 | `polyglotmesh.native.c-compiler` | `gcc`; C compiler command or absolute path |
 | `polyglotmesh.native.cpp-compiler` | `g++`; C++ compiler command or absolute path |
-| `polyglotmesh.native.execution-timeout` | `10s`; upper bound for running a compiled C/C++ program |
+| `polyglotmesh.native.rust-compiler` | `rustc`; Rust compiler command or absolute path |
+| `polyglotmesh.native.go-compiler` | `go`; Go command or absolute path |
+| `polyglotmesh.native.r-interpreter` | `Rscript`; R interpreter command or absolute path |
+| `polyglotmesh.native.execution-timeout` | `10s`; upper bound for running a compiled or interpreted native program |
 | `polyglotmesh.native.max-output-chars` | `100000`; stdout/stderr cap for native programs |
 | `polyglotmesh.native.max-error-chars` | `20000`; compiler diagnostic/runtime error cap |
 
@@ -525,7 +609,7 @@ The timeouts are deliberately separate because they cover different work:
 | GraalVM guest execution | `5s` | ~32 ms warm (JavaScript), ~1.0 s warm (Python) |
 | Java compilation | `20s` | ~3 s for a trivial program; Week 2 saw 8–13 s under load |
 | Java child-JVM execution | `10s` | ~0.8 s warm |
-| Native compilation (C/C++) | `20s` | ~0.5–5 s for a small program on this host |
+| Native compilation (C/C++/Rust/Go) | `20s` | ~0.5–5 s for a small program on this host |
 | Native program execution | `10s` | milliseconds for the test programs |
 
 The setup budget is large because the first GraalPy context is expensive; it is
@@ -608,15 +692,19 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 | `GraalVmSandboxTest` | Real GraalJS runs: separate stdout/stderr, status classification (success, syntax, runtime, timeout, cancelled), runtime/syntax errors, host-access denial, timeout cancellation, output cap, stdin helpers, context isolation, rejection after shutdown |
 | `GraalVmPythonSandboxTest` | Real GraalPy runs: separate stdout/stderr, status classification, `input()`, runtime/syntax errors, host, file and environment denial, timeout cancellation, output cap, context isolation |
 | `JavaExecutionSandboxTest` | Real JDK compile/run: separate stdout/stderr, status classification (success, compile, runtime, timeout), `Scanner` stdin, custom/packaged entry class, compile diagnostics, runtime exception, non-zero exit, `System.exit` isolation, independent execution and compile timeouts, output cap, stale-directory sweep |
-| `NativeCompilerLocatorTest` | Unknown command, nonexistent absolute path and blank command fail closed; a present gcc is verified by the compile check |
-| `NativeExecutionSandboxTest` | Missing compiler never fakes a result; real C runs cover execution timeout, compile timeout, output truncation and temporary-directory cleanup |
+| `NativeCompilerLocatorTest` | Unknown command, nonexistent absolute path and blank command fail closed for every native language; a present gcc/rustc/go/Rscript is verified by a real compile or script check |
+| `NativeToolchainTest` | Per-language command construction: C/C++ flags, Rust output, Go's flag order, R's interpreted `--vanilla` command and source names |
+| `NativeExecutionSandboxTest` | Missing toolchains never fake a result; real C runs cover execution timeout, compile timeout, output truncation and temporary-directory cleanup |
 | `NativeExecutionIntegrationTest` | End-to-end C and C++ through `/api/execute`: Hello World, arithmetic, factorial, arrays, loops, stdin, `COMPILE_ERROR`, `RUNTIME_ERROR`; skipped honestly when `/api/languages` reports the compiler unavailable |
+| `RustExecutionIntegrationTest` | End-to-end Rust: Hello World, arithmetic, factorial, arrays, loops, stdin, `COMPILE_ERROR`, `RUNTIME_ERROR`, and an honest `501` when unavailable; real runs skip when `rustc` is missing |
+| `GoExecutionIntegrationTest` | End-to-end Go: Hello World, arithmetic, factorial, arrays, loops, stdin, `COMPILE_ERROR`, `RUNTIME_ERROR`, and an honest `501` when unavailable; real runs skip when `go` is missing |
+| `RExecutionIntegrationTest` | End-to-end R: Hello World, arithmetic, factorial, arrays, loops, stdin, syntax/runtime errors as `RUNTIME_ERROR` (no compile step), and an honest `501` when unavailable; real runs skip when `Rscript` is missing |
 | `JavaScriptExecutionIntegrationTest` | End-to-end `/api/execute`: JavaScript success/failure with `status`, separate stderr, stdin, and 501 for Ruby |
 | `PythonExecutionIntegrationTest` | End-to-end `/api/execute`: Python success, separate stderr, stdin, runtime errors with `status` |
 | `JavaExecutionIntegrationTest` | End-to-end `/api/execute`: Java success, separate stderr, stdin, compile failure with `COMPILE_ERROR`, and 501 for Ruby |
 | `ExecutionTimeoutIntegrationTest` | End-to-end runaway programs for JavaScript, Python and Java: the configured budget stops them with `TIMEOUT`, a later execution still succeeds, and every response matches the seven documented `ExecutionResponse` fields |
 | `ExecutionDiagnosticsIntegrationTest` | End-to-end classification of JavaScript/Python syntax errors, Java compile and runtime errors, compiler line numbers, absence of backend stack traces, and the 400/501 `ApiError` contract |
-| `ExecutionEngineBehaviourIntegrationTest` | End-to-end language constructs (variables, arithmetic, conditionals, loops, functions) for JavaScript, Python and Java; empty and multi-value stdin; multi-line output formatting; case-insensitive/trimmed language ids; the 501 matrix for the four languages still without an adapter; malformed language ids; and isolation of JavaScript globals, Python globals and Java static state between requests |
+| `ExecutionEngineBehaviourIntegrationTest` | End-to-end language constructs (variables, arithmetic, conditionals, loops, functions) for JavaScript, Python and Java; empty and multi-value stdin; multi-line output formatting; case-insensitive/trimmed language ids; the 501 matrix for Ruby, the only language still without an adapter; malformed language ids; and isolation of JavaScript globals, Python globals and Java static state between requests |
 | `ExecutionAdmissionAndConcurrencyIntegrationTest` | Controlled concurrency with two execution slots: four simultaneous JavaScript requests keep their own outputs, slots are released for later requests, and the ninth request over an eight-request quota gets `429` with `Retry-After` and the five-field `ApiError` body |
 | `ApiDocumentationIntegrationTest` | OpenAPI document availability and validity, public paths only, request/response/error schemas, required fields, documented status codes and `Retry-After`, Swagger UI, live success/stdin response shape, `400`/`405`/`415`/`501` error shapes, language availability and health |
 | `RequestIdFilterTest` | Correlation id generation, echo of well-formed ids, rejection of unsafe values, and MDC lifecycle/restoration |
@@ -627,6 +715,19 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 
 Recorded on the development machine; timings vary, functional results matter.
 
+- Day 26 (12 December 2026), `mvn test`: **235 tests, 0 failures, 0 errors,
+  15 skipped**; `BUILD SUCCESS` in 7 min 12 s. The new coverage includes
+  `NativeToolchainTest` (per-language command construction), extended
+  `NativeCompilerLocatorTest` and `NativeExecutionSandboxTest` cases for all five
+  native languages, and skip-aware end-to-end suites for Rust, Go and R covering
+  Hello World, arithmetic, factorial, arrays, loops, stdin, `COMPILE_ERROR`,
+  `RUNTIME_ERROR` and an honest `501` when unavailable. On this host `rustc`, `go`
+  and `Rscript` are **not installed**, so the Rust/Go/R end-to-end runs and the
+  three missing-toolchain locator probes were skipped rather than faked; C/C++
+  still executed for real through GCC/G++ 6.3.0. `GET /api/languages` reported
+  `rust`, `go` and `r` as `false` and those languages returned `501`. The frontend
+  passed `npm test` (18 tests), `npm run lint` and `npm run build`; the Run gate
+  still follows the backend's availability flags.
 - Day 25 (12 December 2026), `mvn test`: **209 tests, 0 failures, 0 errors,
   0 skipped**; `BUILD SUCCESS` in 3 min 16 s. The new tests cover compiler
   discovery (including fail-closed negative cases), real C/C++ compile/run,
@@ -720,9 +821,9 @@ Recorded on the development machine; timings vary, functional results matter.
 
 ## Current limitations
 
-- **JavaScript, Python and Java execute; C and C++ execute when a working native
-  compiler is installed.** Ruby, Rust, Go and R return `501`; there is no
-  simulated output for them.
+- **JavaScript, Python, Java, C, C++, Rust, Go and R execute when their runtime
+  or toolchain is installed.** Ruby returns `501`; there is no simulated output
+  for it.
 - **Ruby is blocked on this Windows machine.** TruffleRuby 23.1 is a Linux/macOS
   runtime: language initialisation throws
   `UnsupportedOperationException: Unsupported operating system: Windows 11`
@@ -730,6 +831,12 @@ Recorded on the development machine; timings vary, functional results matter.
   the adapter cannot be verified and Ruby stays `501` rather than shipping code
   that only pretends to work. The `ruby-community` dependency is therefore not in
   `pom.xml`.
+- **Rust, Go and R are not installed on this machine.** Their adapters and
+  command profiles are implemented and unit-tested, but real execution could not
+  be exercised here; the end-to-end tests skip themselves when
+  `/api/languages` reports the toolchain unavailable. Install `rustc`, Go or
+  `Rscript`, restart the backend, and the capability appears with no code change.
+  The tests do not pretend those runs happened.
 - Java is compiled with `javax.tools` and run in a **child JVM**, so the backend
   survives `System.exit(...)` and crashed programs. This is process isolation,
   not a security boundary: guest Java code can still access files and the
@@ -746,8 +853,10 @@ Recorded on the development machine; timings vary, functional results matter.
   6.3.0 are installed at `C:\MinGW\bin` but are **not on `PATH`**; the locator
   finds them there and puts that directory first on the compiler's `PATH` so
   `cc1.exe` can load its DLLs. A missing or incomplete compiler produces a
-  truthful `available: false` and a `501`, not a fake result. Native code is
-  process-isolated only; it can access files and the network as the backend user.
+  truthful `available: false` and a `501`, not a fake result. Rust and Go use the
+  same fail-closed rule; R runs under `Rscript` with the same availability and
+  timeout rules. Native and interpreted code is process-isolated only; it can
+  access files and the network as the backend user.
 - Admission control is **in-memory and per instance**. The rate-limit key is the
   caller's remote address; forwarded headers are deliberately not trusted, so a
   deployment behind a proxy needs enforcement at the proxy or a verified client
@@ -786,5 +895,6 @@ Recorded on the development machine; timings vary, functional results matter.
 - No authentication, database or persistence.
 - Standard input is language-idiomatic: `readLine()`/`readAll()` for JavaScript,
   real `sys.stdin`/`input()` for Python, the child's real `System.in` for Java,
-  and the process's real stdin for C/C++ (`scanf`, `std::cin`, ...). Other
-  languages will get their own bridge with their adapters.
+  and the process's real stdin for C, C++, Rust, Go and R (`scanf`, `std::cin`,
+  `std::io::stdin`, `os.Stdin`, `readLines("stdin")`, ...). Ruby will get its own
+  bridge with its adapter.

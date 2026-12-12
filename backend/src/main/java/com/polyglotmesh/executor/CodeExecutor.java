@@ -20,7 +20,7 @@ public interface CodeExecutor {
      * Whether the backing runtime or toolchain is usable on this host right
      * now. A registered but unavailable executor produces 501, never a fake
      * result. Every adapter implements a real check: an engine lookup, a JDK
-     * toolchain probe, or native compiler discovery and a compile test.
+     * toolchain probe, or native toolchain discovery and a compile/run test.
      */
     boolean isAvailable();
 

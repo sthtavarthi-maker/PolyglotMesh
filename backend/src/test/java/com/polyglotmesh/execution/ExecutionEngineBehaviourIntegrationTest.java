@@ -173,7 +173,7 @@ class ExecutionEngineBehaviourIntegrationTest {
 
     @Test
     void knownLanguagesWithoutAnAdapterAnswer501() {
-        for (String language : List.of("ruby", "rust", "go", "r")) {
+        for (String language : List.of("ruby")) {
             ResponseEntity<JsonNode> response =
                     post(Map.of("language", language, "code", "x", "input", ""));
 

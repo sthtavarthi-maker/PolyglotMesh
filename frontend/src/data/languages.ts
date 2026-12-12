@@ -110,9 +110,9 @@ int main() {
     name: 'Rust',
     monacoLanguage: 'rust',
     fileName: 'main.rs',
-    runtime: null,
+    runtime: 'Native rustc',
     description:
-      'Rust editing with macros, lifetimes and comment highlighting.',
+      'Compile and run Rust with the host rustc toolchain when the backend reports it available.',
     tabSize: 4,
     insertSpaces: true,
     starterCode: `fn main() {
@@ -125,9 +125,9 @@ int main() {
     name: 'Go',
     monacoLanguage: 'go',
     fileName: 'main.go',
-    runtime: null,
+    runtime: 'Native go',
     description:
-      'Go editing with packages, imports and gofmt-style tab indentation.',
+      'Build and run Go with the host Go toolchain when the backend reports it available.',
     tabSize: 4,
     insertSpaces: false,
     starterCode: `package main
@@ -144,9 +144,9 @@ func main() {
     name: 'R',
     monacoLanguage: 'r',
     fileName: 'main.r',
-    runtime: null,
+    runtime: 'Native Rscript',
     description:
-      'R editing with assignment, vector and comment highlighting.',
+      'Run R with the host Rscript interpreter when the backend reports it available.',
     tabSize: 2,
     insertSpaces: true,
     starterCode: `message <- "Hello from PolyglotMesh!"

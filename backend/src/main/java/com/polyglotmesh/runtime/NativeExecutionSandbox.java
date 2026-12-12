@@ -14,7 +14,6 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -37,24 +36,27 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Compiles and runs C and C++ programs with a native compiler.
+ * Compiles and runs the native languages: C, C++, Rust, Go and R.
  *
- * <p>Compilation and execution are separate child processes. The compiler gets
- * the shared {@code polyglotmesh.execution.compile-timeout} budget; the
- * resulting executable gets the independent
- * {@code polyglotmesh.native.execution-timeout} budget. Keeping them apart means
- * a slow compiler never consumes the program's run time, and a hung program is
- * killed without leaving the compiler blocked.</p>
+ * <p>C, C++, Rust and Go are compiled first and then executed. R is interpreted
+ * by {@code Rscript}, so it has no separate compile step and its errors are
+ * runtime errors. Compilation (when present) and execution are separate child
+ * processes. The compiler gets the shared
+ * {@code polyglotmesh.execution.compile-timeout} budget; the resulting program
+ * gets the independent {@code polyglotmesh.native.execution-timeout} budget.
+ * Keeping them apart means a slow compiler never consumes the program's run
+ * time, and a hung program is killed without leaving the compiler blocked.</p>
  *
- * <p>On Windows the executable is linked statically, so running it does not
- * require MinGW DLLs on {@code PATH}. Compiler diagnostics use
+ * <p>On Windows C/C++ executables are linked statically, so running them does
+ * not require MinGW DLLs on {@code PATH}. Compiler diagnostics use
  * {@code -fdiagnostics-color=never}; colour escape codes would corrupt the JSON
  * response and make messages hard to read in the output panel.</p>
  *
- * <p>This is process isolation, not a security sandbox. A compiled program runs
- * as the backend user and can read and write files, open network connections and
- * start processes. The limits here (timeout, output cap, private working
- * directory, cleared environment) protect availability, not the host.</p>
+ * <p>This is process isolation, not a security sandbox. A compiled or
+ * interpreted program runs as the backend user and can read and write files,
+ * open network connections and start processes. The limits here (timeout,
+ * output cap, private working directory, cleared environment) protect
+ * availability, not the host.</p>
  */
 @Component
 public class NativeExecutionSandbox {
@@ -87,38 +89,38 @@ public class NativeExecutionSandbox {
         sweepStaleWorkDirs();
     }
 
-    /** True only for C and C++ when the matching compiler passed its check. */
+    /** True only for a native language whose toolchain passed its check. */
     public boolean isAvailable(Language language) {
-        return language != null
-                && (language == Language.C || language == Language.CPP)
-                && compilerFor(language) != null;
+        return NativeToolchain.supports(language) && compilerFor(language) != null;
     }
 
     /**
-     * Compiles and runs one native program.
+     * Compiles (when needed) and runs one native program.
      *
      * @param source   program text
      * @param stdin    text piped to the program's standard input
-     * @param language {@link Language#C} or {@link Language#CPP}
+     * @param language a language with a {@link NativeToolchain} profile
      */
     public ExecutionResult execute(String source, String stdin, Language language) {
         long startedAt = System.nanoTime();
-        if (language != Language.C && language != Language.CPP) {
+        NativeToolchain toolchain = NativeToolchain.forLanguage(language);
+        if (toolchain == null) {
             return ExecutionResult.failure(
                     ExecutionStatus.INTERNAL_ERROR,
                     "",
                     "",
-                    "Native execution supports only C and C++.",
+                    "Native execution does not support this language.",
                     elapsedMillis(startedAt));
         }
 
-        NativeCompilerLocator.Compiler compiler = compilerFor(language);
+        NativeCompilerLocator.Compiler compiler = compilerFor(toolchain);
         if (compiler == null) {
             return ExecutionResult.failure(
                     ExecutionStatus.INTERNAL_ERROR,
                     "",
                     "",
-                    "No " + language.displayName() + " compiler is available on this server.",
+                    "No " + language.displayName()
+                            + " execution toolchain is available on this server.",
                     elapsedMillis(startedAt));
         }
 
@@ -129,14 +131,16 @@ public class NativeExecutionSandbox {
             activeWorkDirs.add(workDir);
 
             boolean windows = isWindows();
-            String sourceName = language == Language.CPP ? "main.cpp" : "main.c";
-            String executableName = windows ? "program.exe" : "program";
-            Path sourceFile = workDir.resolve(sourceName);
-            Path executable = workDir.resolve(executableName);
+            Path sourceFile = workDir.resolve(toolchain.sourceName());
             Files.writeString(sourceFile, source, StandardCharsets.UTF_8);
 
+            if (toolchain.interpreted()) {
+                return run(compiler.executable(), sourceFile, workDir, stdin, startedAt, toolchain);
+            }
+
+            Path executable = workDir.resolve(toolchain.executableName(windows));
             CompileOutcome compilation =
-                    compile(compiler, language, sourceFile, executable, workDir);
+                    compile(compiler, toolchain, sourceFile, executable, workDir);
             if (compilation.error() != null) {
                 // A timed-out compiler may still be writing files; let it finish.
                 deferCleanup = compilation.status() == ExecutionStatus.TIMEOUT;
@@ -148,7 +152,7 @@ public class NativeExecutionSandbox {
                         elapsedMillis(startedAt));
             }
 
-            return run(executable, workDir, stdin, startedAt);
+            return run(executable, sourceFile, workDir, stdin, startedAt, toolchain);
         } catch (IOException exception) {
             log.error("Native execution setup failed", exception);
             return ExecutionResult.failure(
@@ -178,20 +182,32 @@ public class NativeExecutionSandbox {
     }
 
     private NativeCompilerLocator.Compiler compilerFor(Language language) {
-        String configured = language == Language.CPP
-                ? nativeProperties.cppCompiler()
-                : nativeProperties.cCompiler();
-        return NativeCompilerLocator.locate(configured, language);
+        return compilerFor(NativeToolchain.forLanguage(language));
+    }
+
+    private NativeCompilerLocator.Compiler compilerFor(NativeToolchain toolchain) {
+        if (toolchain == null) {
+            return null;
+        }
+        String configured = switch (toolchain.language()) {
+            case C -> nativeProperties.cCompiler();
+            case CPP -> nativeProperties.cppCompiler();
+            case RUST -> nativeProperties.rustCompiler();
+            case GO -> nativeProperties.goCompiler();
+            case R -> nativeProperties.rInterpreter();
+            default -> null;
+        };
+        return NativeCompilerLocator.locate(configured, toolchain.language());
     }
 
     private CompileOutcome compile(
             NativeCompilerLocator.Compiler compiler,
-            Language language,
+            NativeToolchain toolchain,
             Path sourceFile,
             Path executable,
             Path workDir) {
         Future<CompileOutcome> task = compilerExecutor.submit(
-                () -> compileNow(compiler, language, sourceFile, executable, workDir));
+                () -> compileNow(compiler, toolchain, sourceFile, executable, workDir));
         try {
             return task.get(executionProperties.compileTimeoutNanos(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException timeout) {
@@ -215,26 +231,16 @@ public class NativeExecutionSandbox {
 
     private CompileOutcome compileNow(
             NativeCompilerLocator.Compiler compiler,
-            Language language,
+            NativeToolchain toolchain,
             Path sourceFile,
             Path executable,
             Path workDir) throws IOException, InterruptedException {
-        List<String> command = new ArrayList<>();
-        command.add(compiler.executable().toString());
-        command.add(language == Language.CPP ? "-std=gnu++14" : "-std=gnu11");
-        command.add("-O2");
-        command.add("-fdiagnostics-color=never");
-        if (isWindows()) {
-            // Static linking removes the run-time dependency on MinGW DLLs.
-            command.add("-static");
-        }
-        command.add(sourceFile.toString());
-        command.add("-o");
-        command.add(executable.toString());
-        command.add("-lm");
+        List<String> command = toolchain.compileCommand(
+                compiler.executable(), sourceFile, executable, isWindows());
 
         ProcessBuilder builder = new ProcessBuilder(command).directory(workDir.toFile());
         NativeCompilerLocator.limitEnvironment(builder, compiler.executable().getParent(), workDir);
+        toolchain.applyEnvironment(builder, workDir);
 
         Process process = builder.start();
         runningProcesses.add(process);
@@ -281,11 +287,20 @@ public class NativeExecutionSandbox {
         }
     }
 
-    private ExecutionResult run(Path executable, Path workDir, String stdin, long startedAt)
+    private ExecutionResult run(
+            Path executable,
+            Path sourceFile,
+            Path workDir,
+            String stdin,
+            long startedAt,
+            NativeToolchain toolchain)
             throws IOException, InterruptedException {
-        ProcessBuilder builder = new ProcessBuilder(executable.toString())
-                .directory(workDir.toFile());
+        List<String> command = toolchain.interpreted()
+                ? toolchain.runCommand(executable, sourceFile)
+                : List.of(executable.toString());
+        ProcessBuilder builder = new ProcessBuilder(command).directory(workDir.toFile());
         configureRuntimeEnvironment(builder, workDir);
+        toolchain.applyEnvironment(builder, workDir);
 
         Process process = builder.start();
         runningProcesses.add(process);
@@ -345,15 +360,18 @@ public class NativeExecutionSandbox {
 
     /**
      * Runs guest code with a cleared environment. Only {@code TEMP}/{@code TMP}
-     * point at the private work directory; system variables Windows needs for
-     * basic process startup are copied but nothing user-specific is exposed.
+     * and {@code HOME}/{@code USERPROFILE} point at the private work directory;
+     * system variables Windows needs for basic process startup are copied but
+     * nothing user-specific is exposed.
      */
     private static void configureRuntimeEnvironment(ProcessBuilder builder, Path workDir) {
         Map<String, String> environment = builder.environment();
         environment.clear();
         environment.put("TEMP", workDir.toString());
         environment.put("TMP", workDir.toString());
+        environment.put("HOME", workDir.toString());
         if (isWindows()) {
+            environment.put("USERPROFILE", workDir.toString());
             copyIfPresent(environment, "SystemRoot");
             copyIfPresent(environment, "WINDIR");
             copyIfPresent(environment, "COMSPEC");

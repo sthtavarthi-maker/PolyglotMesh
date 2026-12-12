@@ -47,17 +47,18 @@ defines them:
 | Ruby | `ruby` | `main.rb` | 2 spaces | `puts` with string interpolation | Not integrated — editor only |
 | C | `c` | `main.c` | 4 spaces | `printf` inside `int main` | Native `gcc` (when the backend reports it available) |
 | C++ | `cpp` | `main.cpp` | 4 spaces | `cout` inside `int main` | Native `g++` (when the backend reports it available) |
-| Rust | `rust` | `main.rs` | 4 spaces | `println!` inside `fn main` | Not integrated — editor only |
-| Go | `go` | `main.go` | 4 spaces, tab characters | `fmt.Println` inside `func main` | Not integrated — editor only |
-| R | `r` | `main.r` | 2 spaces | `print` of a string variable | Not integrated — editor only |
+| Rust | `rust` | `main.rs` | 4 spaces | `println!` inside `fn main` | Native `rustc` (when the backend reports it available) |
+| Go | `go` | `main.go` | 4 spaces, tab characters | `fmt.Println` inside `func main` | Native `go` (when the backend reports it available) |
+| R | `r` | `main.r` | 2 spaces | `print` of a string variable | Native `Rscript` (when the backend reports it available) |
 
 **Editor support is not execution support.** Every entry has a Monaco mode, file extension,
-starter program and syntax highlighting. Java, Python, JavaScript, C and C++ have real backend
-runtimes, but the frontend does not assume that: on load it reads `GET /api/languages` and enables
-Run only for a language the backend reports as `available: true`. While the check is loading or if
-it fails, Run stays disabled with an explanation. C and C++ are therefore runnable only on a
-backend with a working native compiler; Ruby, Rust, Go and R stay editor-only and visibly disabled.
-Do not describe a language as runnable until the backend confirms it.
+starter program and syntax highlighting. Java, Python, JavaScript, C, C++, Rust, Go and R have real
+backend runtimes, but the frontend does not assume that: on load it reads `GET /api/languages` and
+enables Run only for a language the backend reports as `available: true`. While the check is
+loading or if it fails, Run stays disabled with an explanation. C, C++, Rust, Go and R are
+therefore runnable only on a backend with the matching toolchain; Ruby stays editor-only, and the
+native languages are visibly disabled when their toolchain is missing. Do not describe a language
+as runnable until the backend confirms it.
 
 The execution target is configured with `VITE_API_BASE_URL` and defaults to
 `http://localhost:8080`. Start the backend before pressing Run.
@@ -175,9 +176,9 @@ Behaviour implemented today:
   again, or clear the list. See [Execution history](#execution-history).
 - **Save and Share remain disabled.** They are rendered with neutral styling and a note rather
   than pretending to work.
-- **Run stays disabled for languages the backend reports unavailable**, including Ruby, Rust, Go
-  and R, and C/C++ on a host without a working compiler. The note names the language and says Run
-  stays disabled rather than implying it is broken.
+- **Run stays disabled for languages the backend reports unavailable**, including Ruby and any
+  native language whose toolchain is missing (C, C++, Rust, Go or R). The note names the language
+  and says Run stays disabled rather than implying it is broken.
 
 ### Execution API
 
@@ -246,17 +247,17 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
 
 ## Status
 
-Week 4, Day 25 — the compiler workspace runs on Monaco with nine language modes, per-language
+Week 4, Day 26 — the compiler workspace runs on Monaco with nine language modes, per-language
 starter programs, file extensions, tab sizes and independent drafts, plus dark / light editor
 themes. On load the workspace reads the backend's language capabilities and enables Run only for
-confirmed languages: Java, Python, JavaScript, C and C++ on a backend with a working toolchain.
-Run sends the current code and stdin, then shows a labelled status badge, separate
-stdout/stderr/diagnostic blocks, execution time and a Clear action. Running programs show a
-spinner and cannot be submitted twice; empty and failed results have dedicated states. Completed
-runs are stored in this browser (newest first, 20 maximum), can be reopened in the editor or
-executed again, and can be cleared; the list survives a reload but not clearing site data. Ruby,
-Rust, Go and R are editor-only and remain visibly disabled, and C/C++ are disabled with an
-explanation when the backend reports no compiler.
+confirmed languages: Java, Python, JavaScript, C, C++, Rust, Go and R on a backend with the
+matching runtime or toolchain. Run sends the current code and stdin, then shows a labelled status
+badge, separate stdout/stderr/diagnostic blocks, execution time and a Clear action. Running
+programs show a spinner and cannot be submitted twice; empty and failed results have dedicated
+states. Completed runs are stored in this browser (newest first, 20 maximum), can be reopened in
+the editor or executed again, and can be cleared; the list survives a reload but not clearing site
+data. Ruby is editor-only and remains visibly disabled, and any native language is disabled with
+an explanation when the backend reports its toolchain missing.
 
 Save and Share are not implemented. Execution requires the backend at
 `http://localhost:8080` (or the configured `VITE_API_BASE_URL`).

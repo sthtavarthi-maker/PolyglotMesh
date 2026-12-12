@@ -23,6 +23,15 @@ command shown next to it.
 | 5 | npm | bundled with Node | 11.10.1 | **Present** |
 | 6 | Git | any current | 2.53.0.windows.2 | **Present** |
 | 7 | GCC / G++ (C and C++) | C/C++ execution | 6.3.0 at `C:\MinGW\bin` | **Present** — not on `PATH`; found by the backend locator |
+| 8 | Rust (`rustc`) | Rust execution | not found | **Missing** — Rust reports unavailable |
+| 9 | Go (`go`) | Go execution | not found | **Missing** — Go reports unavailable |
+| 10 | R (`Rscript`) | R execution | not found | **Missing** — R reports unavailable |
+
+Rows 8–10 were checked on 12 December 2026 for Day 26. None of `rustc`, `cargo`, `go` or
+`Rscript` exists on `PATH` or in the usual install directories (`%USERPROFILE%\.cargo\bin`,
+`C:\Program Files\Go\bin`, `C:\Go\bin`, `C:\Program Files\R\R-*\bin`). The backend therefore
+reports Rust, Go and R as `available: false` and returns `501` for them. No toolchain was
+installed during this check.
 
 ---
 
@@ -217,9 +226,12 @@ the project owner's approval.
 | 3 | Stale PATH entry `C:\Program Files\Java\jdk-21\bin` | Directory does not exist; entry is dead weight | Remove the entry |
 | 4 | GraalVM installed but not on PATH; `GRAALVM_HOME` unset | Backend would run on JDK 17 (no polyglot) if launched by a plain `java` command | Set `GRAALVM_HOME`, add its `bin` to PATH, repoint `JAVA_HOME` |
 | 5 | GCC/G++ 6.3.0 at `C:\MinGW\bin` are not on PATH | Plain `gcc`/`g++` fail in a fresh shell; the backend works because its locator finds them and fixes the child `PATH` | Add `C:\MinGW\bin` to the user PATH if command-line compilation is also wanted |
+| 6 | Rust, Go and R toolchains are not installed | Rust, Go and R execution is unavailable (`501`); only the adapters and their command construction can be tested here | Install `rustc`, Go and/or R, restart the backend, and the capability appears after its probe succeeds |
 
 None of these block Week 1. Issue 5 does not block C/C++ execution: the backend discovers the
 toolchain itself and only reports the languages unavailable when no working compiler is found.
+Issue 6 is an honest capability gap, not a defect: the API reports the missing languages as
+`available: false` and never simulates their output.
 
 ---
 
@@ -251,6 +263,9 @@ where.exe java; where.exe javac; where.exe node; where.exe git
 # Native C/C++ compilers
 & "C:\MinGW\bin\gcc.exe" --version
 & "C:\MinGW\bin\g++.exe" --version
+
+# Other native toolchains (Rust, Go, R) — absent on this machine
+where.exe rustc; where.exe go; where.exe Rscript
 ```
 
 ---

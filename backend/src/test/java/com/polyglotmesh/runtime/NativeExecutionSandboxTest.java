@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -23,17 +24,28 @@ import org.junit.jupiter.api.Test;
  */
 class NativeExecutionSandboxTest {
 
-    private static final String MISSING = "polyglotmesh-missing-compiler-xyz";
+    private static final String MISSING = "polyglotmesh-missing-toolchain-xyz";
 
     @Test
-    void missingCompilerIsReportedUnavailableAndNeverFakesAProgramResult() {
+    void missingToolchainsAreReportedUnavailableAndNeverFakeAProgramResult() {
         NativeExecutionSandbox sandbox = new NativeExecutionSandbox(
                 new NativeExecutionProperties(
-                        MISSING, MISSING, Duration.ofSeconds(2), 1_000, 1_000),
+                        MISSING,
+                        MISSING,
+                        MISSING,
+                        MISSING,
+                        MISSING,
+                        Duration.ofSeconds(2),
+                        1_000,
+                        1_000),
                 executionProperties(Duration.ofSeconds(20)));
         try {
-            assertThat(sandbox.isAvailable(Language.C)).isFalse();
-            assertThat(sandbox.isAvailable(Language.CPP)).isFalse();
+            for (Language language : List.of(Language.C, Language.CPP, Language.RUST,
+                    Language.GO, Language.R)) {
+                assertThat(sandbox.isAvailable(language))
+                        .as("availability of %s", language.id())
+                        .isFalse();
+            }
 
             ExecutionResult result =
                     sandbox.execute("int main(void) { return 0; }", "", Language.C);
@@ -42,7 +54,7 @@ class NativeExecutionSandboxTest {
             assertThat(result.status()).isEqualTo(ExecutionStatus.INTERNAL_ERROR);
             assertThat(result.output()).isEmpty();
             assertThat(result.stderr()).isEmpty();
-            assertThat(result.error()).contains("No C compiler");
+            assertThat(result.error()).contains("No C execution toolchain");
         } finally {
             sandbox.close();
         }
@@ -142,7 +154,8 @@ class NativeExecutionSandboxTest {
             Duration compileTimeout, Duration executionTimeout, int maxOutputChars) {
         return new NativeExecutionSandbox(
                 new NativeExecutionProperties(
-                        "gcc", "g++", executionTimeout, maxOutputChars, 1_000),
+                        "gcc", "g++", "rustc", "go", "Rscript",
+                        executionTimeout, maxOutputChars, 1_000),
                 executionProperties(compileTimeout));
     }
 

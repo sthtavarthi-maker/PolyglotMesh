@@ -94,8 +94,8 @@ class PolyglotMeshApplicationTests {
         languages.forEach(node ->
                 availability.put(node.path("id").asText(), node.path("available").asBoolean()));
 
-        // The endpoint must mirror the real executor checks, including a missing
-        // native compiler: C and C++ are not hard-coded to true or false.
+        // The endpoint must mirror the real executor checks, including missing
+        // native toolchains: no language is hard-coded to true or false.
         Map<String, Boolean> expected = new HashMap<>();
         executors.forEach(executor ->
                 expected.put(executor.language().id(), executor.isAvailable()));

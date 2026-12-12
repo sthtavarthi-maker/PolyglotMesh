@@ -6,8 +6,9 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 4 — C and C++ execution (Day 25).
-> The REST backend executes Java, Python, JavaScript, C and C++ for real, reports available
+> **Project status:** Week 4 — Rust, Go and R execution (Day 26).
+> The REST backend executes Java, Python, JavaScript, C, C++, Rust, Go and R for real when their
+> runtime or toolchain is installed, reports available
 > languages, enforces rate/concurrency limits, validates and size-limits requests, bounds setup,
 > execution, compilation and run time separately, returns separate stdout/stderr with a status
 > classification and compiler diagnostics, and exposes request correlation ids, execution metrics
@@ -25,8 +26,10 @@ judge is involved.
 > are capped at 20 entries. Day 25 adds real C and C++ execution through a discovered and verified
 > native compiler, with separate compile/run budgets, stdin/stdout/stderr, compiler-vs-runtime
 > errors and a frontend Run button enabled only when the backend confirms the language is
-> available. The backend stays stateless — there is still no authentication or server-side
-> history. Ruby, Rust, Go and R remain editor-only.
+> available. Day 26 extends the same native layer to Rust and Go (compiled with `rustc` and `go`)
+> and R (interpreted by `Rscript`), each gated by a real toolchain probe. The backend stays
+> stateless — there is still no authentication or server-side history. Ruby remains editor-only;
+> Rust, Go and R are editor-only only on hosts where their toolchains are missing.
 
 ---
 
@@ -38,9 +41,9 @@ judge is involved.
 - Save and share code snippets
 - Light and dark editor themes
 - Account authentication with JWT
-- Execution powered by the GraalVM Polyglot API (Java, Python and JavaScript) plus a verified
-  host native compiler for C and C++ (the remaining four editor modes are not executable until
-  their runtime integrations land)
+- Execution powered by the GraalVM Polyglot API (Java, Python and JavaScript) plus verified
+  host toolchains for C, C++, Rust, Go and R (Ruby is the remaining editor mode without an
+  execution integration)
 
 ## Technology Stack
 
@@ -84,10 +87,11 @@ cd PolyglotMesh
 
 ### Backend
 
-Requires Java 21 and Maven 3.9+. C and C++ execution additionally needs `gcc` and `g++` (or
-Clang); the backend finds them on `PATH` or in common install locations such as `C:\MinGW\bin`
-and verifies them by compiling a trivial program. Languages without a working toolchain are
-reported unavailable rather than simulated.
+Requires Java 21 and Maven 3.9+. C, C++, Rust, Go and R execution additionally need their
+toolchains (`gcc`/`g++`, `rustc`, `go`, `Rscript`); the backend finds them on `PATH` or in common
+install locations and verifies each with a real compile or script check. Languages without a
+working toolchain are reported unavailable rather than simulated. On the current development
+machine only GCC/G++ are installed, so C and C++ execute while Rust, Go and R report `501`.
 
 ```bash
 cd backend
@@ -150,11 +154,13 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 23 | Execution UI: friendly status labels, separated and de-duplicated output, empty/error states, spinner, duplicate-Run prevention, Clear action and formatted timing |
 | 24 | Execution history: browser-local storage of completed runs, newest-first list, open in editor, run again, clear, empty/corrupt/unavailable-storage handling and tests |
 | 25 | C and C++ execution: native compiler discovery and verification, compile/run isolation with separate timeouts, stdin/stdout/stderr, compiler-vs-runtime errors, language-status API and backend-confirmed frontend Run gating |
+| 26 | Rust, Go and R execution: per-language toolchain discovery and verification, compiled Rust/Go plus interpreted R, shared native timeouts and limits, honest availability and skip-aware tests |
 
 Week 2 is complete for the backend. Weeks 3 and 4 connect and harden the frontend. Java, Python,
-JavaScript, C and C++ execute from both the REST API and the workspace when their runtime or
-toolchain is available; Ruby, Rust, Go and R remain editor-only and return an honest `501`.
-Further weekly plans are added as the project progresses.
+JavaScript, C and C++ execute from both the REST API and the workspace on the current host; Rust,
+Go and R execute on hosts where their toolchains are installed. Ruby remains editor-only and every
+unavailable language returns an honest `501`. Further weekly plans are added as the project
+progresses.
 
 ## License
 
