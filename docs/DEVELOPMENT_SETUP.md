@@ -23,15 +23,18 @@ command shown next to it.
 | 5 | npm | bundled with Node | 11.10.1 | **Present** |
 | 6 | Git | any current | 2.53.0.windows.2 | **Present** |
 | 7 | GCC / G++ (C and C++) | C/C++ execution | 6.3.0 at `C:\MinGW\bin` | **Present** — not on `PATH`; found by the backend locator |
-| 8 | Rust (`rustc`) | Rust execution | not found | **Missing** — Rust reports unavailable |
+| 8 | Rust (`rustc`, `cargo`) | Rust execution | not found | **Missing** — Rust reports unavailable |
 | 9 | Go (`go`) | Go execution | not found | **Missing** — Go reports unavailable |
 | 10 | R (`Rscript`) | R execution | not found | **Missing** — R reports unavailable |
+| 11 | Ruby (`ruby`) / JRuby | Ruby execution | not found | **Missing** — no runtime and no adapter; Ruby reports unavailable |
 
-Rows 8–10 were checked on 12 December 2026 for Day 26. None of `rustc`, `cargo`, `go` or
-`Rscript` exists on `PATH` or in the usual install directories (`%USERPROFILE%\.cargo\bin`,
-`C:\Program Files\Go\bin`, `C:\Go\bin`, `C:\Program Files\R\R-*\bin`). The backend therefore
-reports Rust, Go and R as `available: false` and returns `501` for them. No toolchain was
-installed during this check.
+Rows 8–11 were re-checked on 13 December 2026 for Day 27. None of `rustc`, `cargo`, `go`,
+`Rscript`, `ruby` or `jruby` exists on `PATH` or in the usual install directories
+(`%USERPROFILE%\.cargo\bin`, `C:\Program Files\Go\bin`, `C:\Go\bin`,
+`C:\Program Files\R\R-*\bin`, `C:\Ruby*`, `C:\Program Files\Ruby*`). The backend therefore
+reports Rust, Go, R and Ruby as `available: false` and returns `501` for them. No toolchain was
+installed during this check. Ruby needs more than a runtime: the backend currently has **no Ruby
+executor**, so installing Ruby alone would not make it executable (see section 11).
 
 ---
 
@@ -264,8 +267,8 @@ where.exe java; where.exe javac; where.exe node; where.exe git
 & "C:\MinGW\bin\gcc.exe" --version
 & "C:\MinGW\bin\g++.exe" --version
 
-# Other native toolchains (Rust, Go, R) — absent on this machine
-where.exe rustc; where.exe go; where.exe Rscript
+# Other native toolchains (Rust, Go, R, Ruby) — absent on this machine
+where.exe rustc; where.exe cargo; where.exe go; where.exe Rscript; where.exe ruby
 ```
 
 ---
@@ -281,3 +284,92 @@ where.exe rustc; where.exe go; where.exe Rscript
 | npm available | Verified — 11.10.1 |
 | Git available | Verified — 2.53.0.windows.2, remote reachable |
 | No system changes made | Confirmed — verification only |
+
+---
+
+## 11. Installing a Missing Toolchain
+
+Day 26 added Rust, Go and R execution, and the backend gates each language on a real
+toolchain probe. A language whose toolchain is missing is reported `available: false` and
+returns `501`; it is never simulated. Day 27 confirmed that only GCC/G++ (C and C++) are
+installed on this machine, so Rust, Go, R and Ruby are unavailable here. The steps below add
+a toolchain. They were **not** run during Day 27 and require administrator rights for a
+system-wide install; a user-scope install needs no elevation. Nothing here changes the
+codebase. After installing, restart the backend so a fresh process re-probes the toolchain
+(the availability result is cached for the lifetime of the process).
+
+> Shortcut: `winget install ...` (Windows 10 1809+ with App Installer) is the simplest route
+> for Rust, Go and R. If `winget` is unavailable, use the vendor installer links instead.
+> Ruby additionally needs an executor adapter before it can run at all (see the Ruby note).
+
+### Rust (`rustc` and `cargo`)
+
+```powershell
+winget install --id Rustlang.Rustup -e
+# or download rustup-init.exe from https://rustup.rs
+
+# New terminal, then verify:
+rustc --version
+cargo --version
+```
+
+`rustup` installs to `%USERPROFILE%\.cargo\bin` and adds it to the user `PATH`. The backend
+locator also checks that directory directly, so a fresh login is enough for discovery. Rust
+compiles with `rustc --edition 2021 -O`.
+
+### Go (`go`)
+
+```powershell
+winget install --id GoLang.Go -e
+# or install from https://go.dev/dl/
+
+# New terminal, then verify:
+go version
+```
+
+The default install is `C:\Program Files\Go` with `C:\Program Files\Go\bin` on the machine
+`PATH`; the locator checks that directory too. Go builds with `go build`.
+
+### R (`Rscript`)
+
+```powershell
+winget install --id RProject.R -e
+# or install from https://cran.r-project.org/bin/windows/base/
+
+# New terminal, then verify:
+Rscript --version
+```
+
+R installs to `C:\Program Files\R\R-<version>\bin`. The locator searches each `R-*` directory
+under `C:\Program Files\R`, so `Rscript` is found even without a `PATH` entry. R is
+interpreted: the probe runs a trivial script instead of compiling.
+
+### Ruby (runtime plus adapter required)
+
+```powershell
+winget install --id RubyInstallerTeam.RubyWithDevKit -e
+# or install from https://rubyinstaller.org/downloads/
+
+# New terminal, then verify:
+ruby --version
+```
+
+Installing Ruby makes the runtime present but **does not** make Ruby executable in
+PolyglotMesh yet: there is no `RubyExecutor` in the backend and no TruffleRuby dependency in
+`pom.xml`, so `GET /api/languages` keeps reporting `ruby: false` and `POST /api/execute`
+keeps returning `501`. Adding real Ruby execution is a separate feature (a `CodeExecutor`
+adapter that runs `ruby` on the submitted source under the native sandbox) and is outside
+the Day 27 verification scope.
+
+### Confirm the backend sees it
+
+```powershell
+# With the backend running on http://localhost:8080
+(Invoke-RestMethod 'http://localhost:8080/api/languages').languages |
+    Select-Object id, available | Format-Table -AutoSize
+```
+
+The newly installed language flips to `available: true`; then send a small program to
+`POST /api/execute` to confirm a real run. If it stays `false`, check that the installer put
+the executable on `PATH` or in the directory listed above, and restart the backend (a
+negative probe result is cached until restart).

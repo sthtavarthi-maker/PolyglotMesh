@@ -6,7 +6,7 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 4 — Rust, Go and R execution (Day 26).
+> **Project status:** Week 4 — toolchain verification and integration (Day 27).
 > The REST backend executes Java, Python, JavaScript, C, C++, Rust, Go and R for real when their
 > runtime or toolchain is installed, reports available
 > languages, enforces rate/concurrency limits, validates and size-limits requests, bounds setup,
@@ -27,9 +27,15 @@ judge is involved.
 > native compiler, with separate compile/run budgets, stdin/stdout/stderr, compiler-vs-runtime
 > errors and a frontend Run button enabled only when the backend confirms the language is
 > available. Day 26 extends the same native layer to Rust and Go (compiled with `rustc` and `go`)
-> and R (interpreted by `Rscript`), each gated by a real toolchain probe. The backend stays
-> stateless — there is still no authentication or server-side history. Ruby remains editor-only;
-> Rust, Go and R are editor-only only on hosts where their toolchains are missing.
+> and R (interpreted by `Rscript`), each gated by a real toolchain probe. Day 27 verifies every
+> registered language against the live API: a host-independent availability-contract test proves
+> that a language reported `available: true` returns a normal execution result while an unavailable
+> language returns `501`, the real-execution matrix covers Java, Python, JavaScript, C and C++
+> (Hello World, arithmetic, loops, functions, stdin, compile/syntax errors, runtime errors and
+> timeouts), and the missing Rust, Go, R and Ruby toolchains are documented with installation
+> steps. The backend stays stateless — there is still no authentication or server-side history.
+> Ruby remains editor-only because neither a Ruby runtime nor an adapter is present; Rust, Go and R
+> are editor-only only on hosts where their toolchains are missing.
 
 ---
 
@@ -91,7 +97,10 @@ Requires Java 21 and Maven 3.9+. C, C++, Rust, Go and R execution additionally n
 toolchains (`gcc`/`g++`, `rustc`, `go`, `Rscript`); the backend finds them on `PATH` or in common
 install locations and verifies each with a real compile or script check. Languages without a
 working toolchain are reported unavailable rather than simulated. On the current development
-machine only GCC/G++ are installed, so C and C++ execute while Rust, Go and R report `501`.
+machine only GCC/G++ are installed, so C and C++ execute while Rust, Go and R report `501`. Ruby
+has neither an installed runtime nor an adapter, so it also reports `501` and stays editor-only.
+Installation steps for the missing toolchains are in
+[`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md#11-installing-a-missing-toolchain).
 
 ```bash
 cd backend
@@ -155,11 +164,13 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 24 | Execution history: browser-local storage of completed runs, newest-first list, open in editor, run again, clear, empty/corrupt/unavailable-storage handling and tests |
 | 25 | C and C++ execution: native compiler discovery and verification, compile/run isolation with separate timeouts, stdin/stdout/stderr, compiler-vs-runtime errors, language-status API and backend-confirmed frontend Run gating |
 | 26 | Rust, Go and R execution: per-language toolchain discovery and verification, compiled Rust/Go plus interpreted R, shared native timeouts and limits, honest availability and skip-aware tests |
+| 27 | Toolchain verification: live availability audit for GCC/G++, Ruby, Rust, Go and R; real-execution matrix for every available language; host-independent availability-contract test; installation instructions and Day 27 report |
 
 Week 2 is complete for the backend. Weeks 3 and 4 connect and harden the frontend. Java, Python,
 JavaScript, C and C++ execute from both the REST API and the workspace on the current host; Rust,
 Go and R execute on hosts where their toolchains are installed. Ruby remains editor-only and every
-unavailable language returns an honest `501`. Further weekly plans are added as the project
+unavailable language returns an honest `501`. Day 27 confirms that contract against the live API and
+documents exactly which toolchains are still missing. Further weekly plans are added as the project
 progresses.
 
 ## License

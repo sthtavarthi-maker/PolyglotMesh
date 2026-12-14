@@ -27,7 +27,11 @@ by compiling and linking a trivial program, and then used to compile each reques
 in a private directory and run the executable under an independent timeout.
 Day 26 extends the same native layer to Rust and Go (compiled with `rustc` and
 `go`) and R (interpreted by `Rscript`). Each language is available only when its
-own toolchain passes a real compile or script check on the host.
+own toolchain passes a real compile or script check on the host. Day 27 verifies
+the whole availability contract against the live API: a host-independent test
+checks that every language reported available returns a normal execution result
+and every unavailable language returns `501`, while the real-execution matrix and
+toolchain audit document exactly which runtimes are installed.
 
 ## Stack
 
@@ -413,12 +417,24 @@ cat(values[1] + values[2], "\n", sep = "")
 
 ### Native toolchain availability on this machine
 
-Rust, Go and R are **not installed** on the development machine, so the backend
-correctly reports `rust`, `go` and `r` as unavailable and those languages return
-`501` there. The adapters, discovery rules and command construction are covered by
-tests; the end-to-end execution tests skip themselves when `/api/languages` says a
-toolchain is missing. Installing any of those toolchains makes the language
-available after the next backend start, with no code change.
+The Day 27 audit checked every toolchain on 13 December 2026:
+
+| Toolchain | Result on this machine | Effect |
+|---|---|---|
+| GCC / G++ 6.3.0 | Present at `C:\MinGW\bin` (not on `PATH`; the locator finds it) | C and C++ execute |
+| Ruby / JRuby | Not installed; no Ruby executor and no TruffleRuby dependency | Ruby reports `501` and stays editor-only |
+| Rust (`rustc`, `cargo`) | Not installed; `%USERPROFILE%\.cargo\bin` is absent | Rust reports `501` |
+| Go | Not installed; `C:\Program Files\Go\bin` and `C:\Go\bin` are absent | Go reports `501` |
+| R (`Rscript`) | Not installed; `C:\Program Files\R` is absent | R reports `501` |
+
+`GET /api/languages` therefore reports `available: true` for Java, Python,
+JavaScript, C and C++; Ruby, Rust, Go and R are `false`. The adapters, discovery
+rules and command construction are covered by unit tests, and the end-to-end
+suites are skip-aware: they run when `/api/languages` says a toolchain is present
+and skip honestly when it is not. Installing a toolchain makes its language
+available after the next backend start, with no code change. Step-by-step
+installation and verification commands are in
+[`docs/DEVELOPMENT_SETUP.md`](../docs/DEVELOPMENT_SETUP.md#11-installing-a-missing-toolchain).
 
 Validation limits (enforced before any executor is reached):
 
@@ -705,6 +721,7 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 | `ExecutionTimeoutIntegrationTest` | End-to-end runaway programs for JavaScript, Python and Java: the configured budget stops them with `TIMEOUT`, a later execution still succeeds, and every response matches the seven documented `ExecutionResponse` fields |
 | `ExecutionDiagnosticsIntegrationTest` | End-to-end classification of JavaScript/Python syntax errors, Java compile and runtime errors, compiler line numbers, absence of backend stack traces, and the 400/501 `ApiError` contract |
 | `ExecutionEngineBehaviourIntegrationTest` | End-to-end language constructs (variables, arithmetic, conditionals, loops, functions) for JavaScript, Python and Java; empty and multi-value stdin; multi-line output formatting; case-insensitive/trimmed language ids; the 501 matrix for Ruby, the only language still without an adapter; malformed language ids; and isolation of JavaScript globals, Python globals and Java static state between requests |
+| `LanguageAvailabilityContractIntegrationTest` | Host-independent contract between discovery and execution: every language reported `available: true` returns a normal HTTP 200 execution result, every unavailable language returns `501` with the uniform `ApiError` body, and all nine registered languages have exactly one availability entry |
 | `ExecutionAdmissionAndConcurrencyIntegrationTest` | Controlled concurrency with two execution slots: four simultaneous JavaScript requests keep their own outputs, slots are released for later requests, and the ninth request over an eight-request quota gets `429` with `Retry-After` and the five-field `ApiError` body |
 | `ApiDocumentationIntegrationTest` | OpenAPI document availability and validity, public paths only, request/response/error schemas, required fields, documented status codes and `Retry-After`, Swagger UI, live success/stdin response shape, `400`/`405`/`415`/`501` error shapes, language availability and health |
 | `RequestIdFilterTest` | Correlation id generation, echo of well-formed ids, rejection of unsafe values, and MDC lifecycle/restoration |
@@ -715,6 +732,26 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 
 Recorded on the development machine; timings vary, functional results matter.
 
+- Day 27 (13 December 2026), `mvn test`: **237 tests, 0 failures, 0 errors,
+  15 skipped**; `BUILD SUCCESS`. The two new tests in
+  `LanguageAvailabilityContractIntegrationTest` read `GET /api/languages` and
+  prove that every language advertised as available returns HTTP 200 with an
+  execution `status`, while every unavailable language returns `501` with the
+  uniform `ApiError` body and no `success`/`output`. The live audit found GCC/G++
+  6.3.0 at `C:\MinGW\bin`, and no Ruby, JRuby, `rustc`, `cargo`, `go` or
+  `Rscript`, so the live map was java/python/javascript/c/cpp `true` and
+  ruby/rust/go/r `false`. The real-execution matrix against the running jar
+  covered Hello World, arithmetic, loops, functions, stdin, compile/syntax
+  errors, runtime errors and timeouts for Java (8/8), JavaScript (8/8), C (8/8)
+  and C++ (16/16 including the cold-start rerun), and Python (8/8 warm; the first
+  cold request took ~30 s, and under concurrent load two cold requests hit the
+  60 s setup budget before the engine warmed). One `gcc --version` probe failed
+  under that same heavy load and was cached as unavailable until the next
+  restart; a cold restart re-probed C successfully. See
+  [`docs/DAY27_VERIFICATION.md`](../docs/DAY27_VERIFICATION.md) for the full
+  matrix, commands and remaining issues. The frontend passed `npm test`
+  (18 tests), `npm run lint` and `npm run build`, and its Run gating still follows
+  the backend's availability flags.
 - Day 26 (12 December 2026), `mvn test`: **235 tests, 0 failures, 0 errors,
   15 skipped**; `BUILD SUCCESS` in 7 min 12 s. The new coverage includes
   `NativeToolchainTest` (per-language command construction), extended
@@ -869,9 +906,18 @@ Recorded on the development machine; timings vary, functional results matter.
   timeouts and the compile/run timeouts are the executor-level limits available
   today.
 - Cold GraalPy setup is bounded by `polyglotmesh.graalvm.setup-timeout` (60 s)
-  but still takes ~22 s on this host and is not charged to the program's 5 s
+  but still takes ~22–30 s on this host and is not charged to the program's 5 s
   execution budget. There is no startup warm-up yet, so the first Python request
-  after a restart is slow.
+  after a restart is slow; under concurrent load the Day 27 audit saw two cold
+  requests hit the 60 s setup budget before the engine warmed. The integration
+  suites raise the setup budget to 180 s, but the browser client aborts at 90 s,
+  so a heavily loaded cold start can still surface as a timeout in the UI.
+- A native toolchain probe result is cached for the lifetime of the process,
+  including a negative result. On the Day 27 audit a single `gcc --version` probe
+  failed under heavy Python cold-start load and C stayed unavailable until the
+  backend was restarted, while a cold restart verified GCC immediately. The
+  behaviour is fail-closed (never a fake result), but a transient probe failure
+  should be retried rather than cached; that is recorded as follow-up work.
 - The `413` guard caps the whole JSON body, not each field: a request can fit
   under 1 MiB and still be rejected with `400` for oversized `code` or `input`.
   The filter buffers the accepted body in memory, so lower

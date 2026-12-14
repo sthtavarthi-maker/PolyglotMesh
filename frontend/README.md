@@ -247,7 +247,7 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
 
 ## Status
 
-Week 4, Day 26 — the compiler workspace runs on Monaco with nine language modes, per-language
+Week 4, Day 27 — the compiler workspace runs on Monaco with nine language modes, per-language
 starter programs, file extensions, tab sizes and independent drafts, plus dark / light editor
 themes. On load the workspace reads the backend's language capabilities and enables Run only for
 confirmed languages: Java, Python, JavaScript, C, C++, Rust, Go and R on a backend with the
@@ -257,7 +257,10 @@ programs show a spinner and cannot be submitted twice; empty and failed results 
 states. Completed runs are stored in this browser (newest first, 20 maximum), can be reopened in
 the editor or executed again, and can be cleared; the list survives a reload but not clearing site
 data. Ruby is editor-only and remains visibly disabled, and any native language is disabled with
-an explanation when the backend reports its toolchain missing.
+an explanation when the backend reports its toolchain missing. Day 27 verified this gating against
+the live backend: Ruby, Rust, Go and R were reported unavailable and stayed disabled, while Java,
+Python, JavaScript, C and C++ were enabled and executed real programs. The first Python run after a
+cold backend start can be slow because GraalPy initialises on demand; warm runs are fast.
 
 Save and Share are not implemented. Execution requires the backend at
 `http://localhost:8080` (or the configured `VITE_API_BASE_URL`).
