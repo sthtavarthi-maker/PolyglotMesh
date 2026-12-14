@@ -1,0 +1,206 @@
+# Security Model and Limitations
+
+Date: 14 December 2026
+Status: verified for Day 28 against the running backend on Windows 11.
+Applies to: `POST /api/execute`, the GraalVM sandboxes, the Java child JVM and the
+native execution sandbox.
+
+## 1. Summary
+
+PolyglotMesh is an online compiler. It accepts source code and standard input from
+any client that can reach the API and runs that code on the backend host. The code
+is untrusted.
+
+The application has **two different levels of isolation**:
+
+| Runtime | Isolation | Suitable for untrusted public input? |
+|---|---|---|
+| JavaScript (GraalJS), Python (GraalPy) | In-process GraalVM context with host, IO, process, thread, native and environment access denied | Reasonably restricted, but still inside the backend JVM |
+| Java | Compiled in-process, executed in a separate child JVM with a heap cap, private directory and cleared environment | **No** - process isolation only |
+| C, C++, Rust, Go, R | Separate child process (compiler, then executable; `Rscript` for R) with a private directory and cleared environment | **No** - process isolation only |
+
+The native and child-JVM paths are **not security sandboxes**. They can read and
+write files and open network connections as the backend user. This is stated in
+the backend README and confirmed by live probes below. The application limits
+protect availability and the API contract; they do not create an operating-system
+boundary.
+
+## 2. What is enforced
+
+### API boundary
+
+| Control | Behaviour |
+|---|---|
+| Request body size | `RequestSizeLimitFilter` reads at most `max-request-bytes + 1` (default 1 MiB) and returns `413` before Jackson parses the body. |
+| JSON contract | Unknown fields, malformed JSON and a missing content type are rejected with `400`/`415`. Only `language`, `code` and `input` are accepted. |
+| Field limits | `language` up to 32 characters, `code` up to 100,000, `input` up to 10,000. Blank `language`/`code` is rejected. |
+| Language validation | Unknown ids return `400`; a registered language without a working runtime returns `501` and never a fabricated result. |
+| Rate limit | 60 requests per client per fixed one-minute window (in-memory). Excess requests return `429` with `Retry-After: 60`. |
+| Concurrency | Four execution slots. A request that cannot acquire a slot within 2 s returns `429` ("service is busy") with `Retry-After: 1`. |
+| Error disclosure | One `ApiError` shape for request-level failures. `500` hides stack traces and exception internals; log output stays server-side. |
+| CORS | Only configured origins (`http://localhost:5173`, `http://127.0.0.1:5173`) are echoed. The early `413` path applies the same allowlist. |
+| Response headers | `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and a request correlation id. |
+
+Rate limiting and concurrency are per process. Behind a proxy or with multiple
+instances they must be enforced at the edge or in a shared store, and the client
+key should come from a verified identity rather than the remote address.
+
+### GraalVM context (JavaScript and Python)
+
+Each request gets a fresh `Context` built with:
+
+- `allowAllAccess(false)`
+- `HostAccess.NONE`, host class lookup and host class loading disabled
+- `IOAccess.NONE`
+- thread, process and native access disabled
+- `EnvironmentAccess.NONE`
+- a per-request output/error stream with character caps
+
+For GraalPy the Python-visible `os.environ`, `os.environb`, `posix.environ` and
+`nt.environ` copies are cleared before guest code runs, because the posix backend
+can read the host environment independently of `EnvironmentAccess.NONE`.
+
+Guest execution has a 5 s wall-clock budget; setup (first context creation) has a
+60 s budget and does not count against the program. Timed-out contexts are closed
+with cancellation. Contexts are isolated from each other, so globals do not leak
+between requests.
+
+Live checks:
+
+| Probe | Result |
+|---|---|
+| Python `len(os.environ)` | `0` |
+| Python `open("C:/Windows/win.ini")` | `PermissionError` (blocked) |
+
+### Java child JVM
+
+Compilation uses the in-process JDK compiler on a bounded daemon pool with a 20 s
+compile budget. Execution starts a child JVM with:
+
+- `-Xmx128m` and Serial GC
+- a private working directory as `java.io.tmpdir`
+- a cleared environment containing only `TEMP` and `TMP`
+- stdin piped from the request and stdout/stderr captured with caps
+- a 10 s execution budget and forced termination on timeout
+
+Live checks:
+
+| Probe | Result |
+|---|---|
+| `System.getenv().size()` inside the child | `3` (no backend secrets; the JDK adds one variable) |
+| `new FileInputStream("C:/Windows/win.ini")` | **readable** |
+
+The child can also write files, open sockets and start its own child processes.
+Killing the child JVM does **not** guarantee that processes it spawned are killed.
+
+### Native execution (C, C++, Rust, Go, R)
+
+Each request gets a private temporary directory. Compilation uses the verified
+toolchain with a cleared environment, `TEMP`/`TMP`/`HOME` pointed at the private
+directory, the compiler directory first on `PATH` (needed for MinGW `cc1.exe`
+DLLs), and a 20 s compile budget. The resulting program runs with a 10 s budget,
+captured stdout/stderr and a cleared environment. Timeouts call
+`destroyForcibly()`.
+
+Live checks:
+
+| Probe | Result |
+|---|---|
+| C `getenv("USERNAME")` | `absent` (environment cleared) |
+| C `fopen("C:\\Windows\\win.ini")` | **readable** |
+
+Native programs can read and write any file the backend account can access, open
+network connections and start processes. Memory use is not capped, and killing the
+direct child does not necessarily kill its descendants. Compilation itself runs
+as the backend user, so a hostile or compromised toolchain on `PATH` is outside the
+trust boundary.
+
+### Cleanup and logging
+
+- Per-request directories are deleted after the response. A timed-out compile
+  defers deletion by 30 s so the compiler is not left writing into a removed
+  directory.
+- Directories older than one hour are swept at startup.
+- Day 28 checks after the execution matrix found no `polyglotmesh-*` temporary
+  directories and no compiler/child processes left behind.
+- Execution telemetry records language, status and duration. Source code,
+  standard input, stdout and stderr are not written to the application log.
+- There is no server-side storage of snippets or results; the execution history
+  lives only in the browser's local storage.
+
+## 3. Live verification results
+
+| Check | Result |
+|---|---|
+| Oversized body (1.1 MB) | HTTP `413` with `ApiError`, confirmed with `curl` (PowerShell/.NET loses the body on the early response) |
+| Output cap | 200,000 characters requested, response truncated to 100,019 including `[output truncated]` |
+| Rate limit | Requests 1-60 succeeded; request 61 returned `429` with `Retry-After: 60` |
+| Concurrency | 8 simultaneous infinite loops: 4 returned `200/TIMEOUT`, 4 returned `429` "service is busy" |
+| Invalid language | HTTP `400`, no executor reached |
+| Unavailable languages | Ruby, Rust, Go and R each returned `501`, no `success`/`output` |
+| Temporary directories | None left behind |
+| Stray processes | None (only the backend JVM while it was running) |
+
+## 4. Residual risks
+
+1. **No OS/container boundary.** A determined native or child-JVM program can
+   read files, exfiltrate data over the network, mine cryptocurrency or spawn
+   processes as the backend user. The host account is the effective boundary.
+2. **Process-tree termination.** Only the direct child is forcibly killed. A guest
+   that spawns grandchildren may leave them running.
+3. **No memory/CPU quota for native code.** A native program can allocate memory
+   until the host or container limit is reached; only wall-clock time is bounded.
+   GraalVM work also runs in the backend JVM; a memory-hungry guest affects the
+   whole process.
+4. **Cold-start resource spike.** The first GraalPy context can take tens of
+   seconds and is not charged to the program budget.
+5. **No authentication.** Anyone who can reach the endpoint can run code, subject
+   only to the in-memory quota. The client key is the remote address; forwarded
+   headers are deliberately not trusted.
+6. **In-memory admission control.** Quotas reset on restart and are not shared
+   between instances.
+7. **Toolchain trust.** The locator verifies that a configured toolchain can
+   compile and run a trivial program, not that the toolchain itself is
+   trustworthy. Controlling `PATH` or the configured path means controlling
+   execution.
+8. **GraalVM is not a hardened security boundary.** The context restrictions are
+   strong for the supported languages but remain in-process and depend on the
+   engine implementation.
+9. **Swagger UI and actuator metrics are exposed** on the development
+   configuration. A public deployment should restrict or disable them at the edge.
+
+## 5. Recommendations before public exposure
+
+1. Run executions inside a disposable container, VM, gVisor or similar boundary
+   with a read-only filesystem, no network, a non-root user, seccomp/AppArmor and
+   cgroup limits for CPU, memory and process count.
+2. Add authentication and per-user quotas; do not trust `remoteAddr` behind a
+   proxy without a verified forwarding policy.
+3. Kill process trees, not just the direct child (Windows Job Objects, Linux
+   cgroups/PID namespaces).
+4. Keep the execution account unprivileged and never mount credentials or the
+   repository into its filesystem.
+5. Warm GraalPy at startup or run it in a worker with a memory ceiling.
+6. Disable or protect Swagger UI and actuator endpoints in production.
+7. Treat the application-level limits as defence in depth, not as the primary
+   isolation mechanism.
+
+## 6. How to reproduce the security checks
+
+```powershell
+# Start the backend
+cd E:\PolyglotMesh\workspace\backend
+& 'E:\Program Files\Java\bin\java.exe' -jar target\polyglotmesh-backend-0.0.1-SNAPSHOT.jar
+
+# Python environment and file access
+$body = @{ language='python'; code='import os`nprint(len(os.environ))`ntry:`n    open("C:/Windows/win.ini")`n    print("readable")`nexcept Exception as e:`n    print(type(e).__name__)'; input='' } | ConvertTo-Json
+Invoke-RestMethod 'http://localhost:8080/api/execute' -Method Post -ContentType 'application/json' -Body $body
+
+# Rate limit and concurrency are covered by execution tests and manual probes
+```
+
+The authoritative automated coverage lives in
+`backend/src/test/java/com/polyglotmesh/security/RequestSizeLimitFilterTest.java`,
+`ExecutionGateTest`, the sandbox tests and the integration suites. See
+[`DAY28_FINAL_VERIFICATION.md`](DAY28_FINAL_VERIFICATION.md) for the full Day 28
+results.

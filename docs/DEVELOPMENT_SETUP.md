@@ -28,7 +28,8 @@ command shown next to it.
 | 10 | R (`Rscript`) | R execution | not found | **Missing** — R reports unavailable |
 | 11 | Ruby (`ruby`) / JRuby | Ruby execution | not found | **Missing** — no runtime and no adapter; Ruby reports unavailable |
 
-Rows 8–11 were re-checked on 13 December 2026 for Day 27. None of `rustc`, `cargo`, `go`,
+Rows 8–11 were re-checked on 13 December 2026 for Day 27 and again on 14 December 2026 for
+Day 28. None of `rustc`, `cargo`, `go`,
 `Rscript`, `ruby` or `jruby` exists on `PATH` or in the usual install directories
 (`%USERPROFILE%\.cargo\bin`, `C:\Program Files\Go\bin`, `C:\Go\bin`,
 `C:\Program Files\R\R-*\bin`, `C:\Ruby*`, `C:\Program Files\Ruby*`). The backend therefore
@@ -292,8 +293,9 @@ where.exe rustc; where.exe cargo; where.exe go; where.exe Rscript; where.exe rub
 Day 26 added Rust, Go and R execution, and the backend gates each language on a real
 toolchain probe. A language whose toolchain is missing is reported `available: false` and
 returns `501`; it is never simulated. Day 27 confirmed that only GCC/G++ (C and C++) are
-installed on this machine, so Rust, Go, R and Ruby are unavailable here. The steps below add
-a toolchain. They were **not** run during Day 27 and require administrator rights for a
+installed on this machine, so Rust, Go, R and Ruby are unavailable here; Day 28 re-confirmed the
+same availability map against the live API. The steps below add
+a toolchain. They were **not** run during Day 27 or Day 28 and require administrator rights for a
 system-wide install; a user-scope install needs no elevation. Nothing here changes the
 codebase. After installing, restart the backend so a fresh process re-probes the toolchain
 (the availability result is cached for the lifetime of the process).
@@ -359,7 +361,7 @@ PolyglotMesh yet: there is no `RubyExecutor` in the backend and no TruffleRuby d
 `pom.xml`, so `GET /api/languages` keeps reporting `ruby: false` and `POST /api/execute`
 keeps returning `501`. Adding real Ruby execution is a separate feature (a `CodeExecutor`
 adapter that runs `ruby` on the submitted source under the native sandbox) and is outside
-the Day 27 verification scope.
+the Day 27 verification and Day 28 stabilization scope.
 
 ### Confirm the backend sees it
 

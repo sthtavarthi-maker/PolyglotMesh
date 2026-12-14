@@ -31,7 +31,13 @@ own toolchain passes a real compile or script check on the host. Day 27 verifies
 the whole availability contract against the live API: a host-independent test
 checks that every language reported available returns a normal execution result
 and every unavailable language returns `501`, while the real-execution matrix and
-toolchain audit document exactly which runtimes are installed.
+toolchain audit document exactly which runtimes are installed. Day 28 is a
+stabilization pass: the full execution matrix (55/55 real checks), request-contract
+and security probes, cleanup and process-termination checks, and the complete
+regression suite (237 tests, 15 deliberate skips) are recorded in
+[`docs/DAY28_FINAL_VERIFICATION.md`](../docs/DAY28_FINAL_VERIFICATION.md). The
+isolation model and its limits are documented in
+[`docs/SECURITY.md`](../docs/SECURITY.md). No production code changed on Day 28.
 
 ## Stack
 
@@ -485,7 +491,9 @@ Application-level validation protects the API contract and the backend process;
 it does **not** provide operating-system-level sandboxing. The GraalVM context
 restrictions and the Java child JVM reduce accidental damage, but a determined
 guest program is still constrained mainly by the host account and the absence of
-a container boundary.
+a container boundary. The full threat model, live Day 28 probe results, residual
+risks and pre-exposure recommendations are in
+[`docs/SECURITY.md`](../docs/SECURITY.md).
 
 ## Architecture
 
@@ -925,6 +933,17 @@ Recorded on the development machine; timings vary, functional results matter.
 - These are application-level controls. They do not create an operating-system
   sandbox, a container boundary or a network policy; run the service in a
   restricted account or container for real isolation.
+- **Process-tree termination is incomplete.** Timeouts call `destroyForcibly()`
+  on the direct child only. A guest that spawns its own children can leave
+  grandchildren running after the request returns. Windows Job Objects or Linux
+  cgroups/PID namespaces are needed to kill the whole tree.
+- **Native program memory is not capped.** The Java child has `-Xmx128m`, but
+  compiled and interpreted native programs have no equivalent limit. Only
+  wall-clock time is bounded, so a native program can consume host memory until
+  the OS or container stops it.
+- **There is no authentication.** Anyone who can reach the endpoint can execute
+  code, subject only to the in-memory per-address quota. Per-user identity and
+  quotas belong to the planned account work.
 - On the stock JDK 21 used here, GraalJS and GraalPy run in Truffle's fallback
   interpreter mode (no runtime compilation). Starting the jar on the installed
   GraalVM JDK enables compiled execution, but that is not required for
