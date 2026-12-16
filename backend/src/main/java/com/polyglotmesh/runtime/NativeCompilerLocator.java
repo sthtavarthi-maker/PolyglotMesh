@@ -250,7 +250,7 @@ final class NativeCompilerLocator {
             try {
                 boolean finished = process.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 if (!finished) {
-                    process.destroyForcibly();
+                    ProcessTree.destroyForcibly(process);
                     return null;
                 }
                 String output = new String(
@@ -268,7 +268,7 @@ final class NativeCompilerLocator {
                         : firstLine.substring(0, MAX_VERSION_CHARS);
             } finally {
                 if (process.isAlive()) {
-                    process.destroyForcibly();
+                    ProcessTree.destroyForcibly(process);
                 }
             }
         } catch (IOException exception) {
@@ -313,14 +313,14 @@ final class NativeCompilerLocator {
             try {
                 boolean finished = process.waitFor(CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 if (!finished) {
-                    process.destroyForcibly();
+                    ProcessTree.destroyForcibly(process);
                     return false;
                 }
                 return process.exitValue() == 0
                         && (toolchain.interpreted() || Files.isRegularFile(output));
             } finally {
                 if (process.isAlive()) {
-                    process.destroyForcibly();
+                    ProcessTree.destroyForcibly(process);
                 }
             }
         } catch (IOException exception) {

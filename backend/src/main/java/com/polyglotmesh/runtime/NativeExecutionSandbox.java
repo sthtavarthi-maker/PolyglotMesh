@@ -256,7 +256,7 @@ public class NativeExecutionSandbox {
             try {
                 exitCode = process.waitFor();
             } catch (InterruptedException interrupted) {
-                process.destroyForcibly();
+                ProcessTree.destroyForcibly(process);
                 throw interrupted;
             }
             stdoutReader.join(STREAM_JOIN_MILLIS);
@@ -282,7 +282,7 @@ public class NativeExecutionSandbox {
         } finally {
             runningProcesses.remove(process);
             if (process.isAlive()) {
-                process.destroyForcibly();
+                ProcessTree.destroyForcibly(process);
             }
         }
     }
@@ -322,8 +322,7 @@ public class NativeExecutionSandbox {
             boolean finished = process.waitFor(
                     nativeProperties.executionTimeoutMillis(), TimeUnit.MILLISECONDS);
             if (!finished) {
-                process.destroyForcibly();
-                process.waitFor(2, TimeUnit.SECONDS);
+                ProcessTree.destroyForcibly(process);
             }
             stdoutReader.join(STREAM_JOIN_MILLIS);
             stderrReader.join(STREAM_JOIN_MILLIS);
@@ -353,7 +352,7 @@ public class NativeExecutionSandbox {
         } finally {
             runningProcesses.remove(process);
             if (process.isAlive()) {
-                process.destroyForcibly();
+                ProcessTree.destroyForcibly(process);
             }
         }
     }
@@ -478,7 +477,7 @@ public class NativeExecutionSandbox {
         compilerExecutor.shutdownNow();
         cleanupExecutor.shutdownNow();
         for (Process process : runningProcesses) {
-            process.destroyForcibly();
+            ProcessTree.destroyForcibly(process);
         }
         runningProcesses.clear();
         for (Path workDir : activeWorkDirs) {

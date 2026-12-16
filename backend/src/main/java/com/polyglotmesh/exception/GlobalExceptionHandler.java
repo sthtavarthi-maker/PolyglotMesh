@@ -34,6 +34,24 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, exception.getMessage(), request);
     }
 
+    @ExceptionHandler(DuplicateAccountException.class)
+    public ResponseEntity<ApiError> handleDuplicateAccount(
+            DuplicateAccountException exception, HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, exception.getMessage(), request);
+    }
+
+    @ExceptionHandler({InvalidCredentialsException.class, AuthenticationRequiredException.class})
+    public ResponseEntity<ApiError> handleUnauthenticated(
+            RuntimeException exception, HttpServletRequest request) {
+        return error(HttpStatus.UNAUTHORIZED, exception.getMessage(), request);
+    }
+
+    @ExceptionHandler(InvalidAccountDetailsException.class)
+    public ResponseEntity<ApiError> handleInvalidAccountDetails(
+            InvalidAccountDetailsException exception, HttpServletRequest request) {
+        return error(HttpStatus.BAD_REQUEST, exception.getMessage(), request);
+    }
+
     @ExceptionHandler(ExecutionUnavailableException.class)
     public ResponseEntity<ApiError> handleExecutionUnavailable(
             ExecutionUnavailableException exception, HttpServletRequest request) {

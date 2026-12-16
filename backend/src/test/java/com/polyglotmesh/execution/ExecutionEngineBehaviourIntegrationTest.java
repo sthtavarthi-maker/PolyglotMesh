@@ -3,6 +3,7 @@ package com.polyglotmesh.execution;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.polyglotmesh.support.AuthenticatedApiTestSupport;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,7 +34,7 @@ import org.springframework.http.ResponseEntity;
             "polyglotmesh.graalvm.setup-timeout=180s",
             "polyglotmesh.execution.rate-limit-enabled=false"
         })
-class ExecutionEngineBehaviourIntegrationTest {
+class ExecutionEngineBehaviourIntegrationTest extends AuthenticatedApiTestSupport {
 
     @Autowired
     private TestRestTemplate restTemplate;

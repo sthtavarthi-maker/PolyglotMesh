@@ -4,7 +4,7 @@ This document records the development environment **as verified on the developme
 It is a factual snapshot, not a wish list: every version below was produced by running the
 command shown next to it.
 
-- **Verified on:** 15 November 2026
+- **Verified on:** 15 November 2026 (Day 29 authentication notes added 16 December 2026)
 - **Machine:** Windows 11 Home Single Language (build 10.0.26300), AMD64
 - **Scope:** PolyglotMesh (frontend + backend toolchain)
 - **Nothing was installed or changed during verification.** PATH and environment variable issues
@@ -231,11 +231,14 @@ the project owner's approval.
 | 4 | GraalVM installed but not on PATH; `GRAALVM_HOME` unset | Backend would run on JDK 17 (no polyglot) if launched by a plain `java` command | Set `GRAALVM_HOME`, add its `bin` to PATH, repoint `JAVA_HOME` |
 | 5 | GCC/G++ 6.3.0 at `C:\MinGW\bin` are not on PATH | Plain `gcc`/`g++` fail in a fresh shell; the backend works because its locator finds them and fixes the child `PATH` | Add `C:\MinGW\bin` to the user PATH if command-line compilation is also wanted |
 | 6 | Rust, Go and R toolchains are not installed | Rust, Go and R execution is unavailable (`501`); only the adapters and their command construction can be tested here | Install `rustc`, Go and/or R, restart the backend, and the capability appears after its probe succeeds |
+| 7 | `POLYGLOTMESH_JWT_SECRET` is deliberately not set in the repository or user environment | Starting the backend without it fails fast with an explanatory error, because authentication has no default signing key | Set it in the shell (or your process manager/secret store) before starting the backend: at least 32 random bytes, e.g. `openssl rand -base64 48` |
 
 None of these block Week 1. Issue 5 does not block C/C++ execution: the backend discovers the
 toolchain itself and only reports the languages unavailable when no working compiler is found.
 Issue 6 is an honest capability gap, not a defect: the API reports the missing languages as
-`available: false` and never simulates their output.
+`available: false` and never simulates their output. Issue 7 is intentional security design,
+not a defect: set the variable for each backend process, never commit it, and let Maven Surefire
+supply its own test-only key when running the test suite.
 
 ---
 
@@ -253,6 +256,9 @@ java -version; javac -version; $env:JAVA_HOME
 
 # Frontend
 node -v; npm -v
+
+# Authentication (Day 29): check whether the backend signing secret is set (do not print it)
+if ($env:POLYGLOTMESH_JWT_SECRET) { "POLYGLOTMESH_JWT_SECRET is set ($($env:POLYGLOTMESH_JWT_SECRET.Length) chars)" } else { "POLYGLOTMESH_JWT_SECRET is not set - set at least 32 random bytes before starting the backend" }
 
 # Version control
 git --version; git remote -v; git branch --show-current

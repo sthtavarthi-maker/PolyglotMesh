@@ -3,6 +3,7 @@ package com.polyglotmesh.execution;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.polyglotmesh.support.AuthenticatedApiTestSupport;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -47,7 +48,7 @@ import org.springframework.http.ResponseEntity;
             "polyglotmesh.execution.max-concurrent-executions=2",
             "polyglotmesh.execution.acquire-timeout=30s"
         })
-class ExecutionAdmissionAndConcurrencyIntegrationTest {
+class ExecutionAdmissionAndConcurrencyIntegrationTest extends AuthenticatedApiTestSupport {
 
     private static final int CONCURRENT_REQUESTS = 4;
     private static final int SEQUENTIAL_REQUESTS = 4;

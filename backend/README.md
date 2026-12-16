@@ -39,6 +39,17 @@ regression suite (237 tests, 15 deliberate skips) are recorded in
 isolation model and its limits are documented in
 [`docs/SECURITY.md`](../docs/SECURITY.md). No production code changed on Day 28.
 
+Day 29 adds essential authentication and security hardening. Spring Security now protects the API
+with stateless JWTs (HS256, jjwt 0.12.6) issued by `POST /api/auth/register` and
+`POST /api/auth/login`. Passwords are hashed with BCrypt; the token is delivered as an HttpOnly,
+`SameSite=Lax` cookie for browsers and also accepted as `Authorization: Bearer` for non-browser
+clients. `POST /api/execute` and `GET /api/auth/me` require a valid token; health, language
+discovery, auth entry points and API documentation stay public. Accounts live in an in-memory
+store (no database migration was added). The signing key has no default and must be supplied via
+`POLYGLOTMESH_JWT_SECRET`. The timeout cleanup path now terminates the captured process tree on a
+best-effort basis instead of only the direct child. The full results are in
+[`docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md`](../docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md).
+
 ## Stack
 
 | Item | Version |
@@ -46,7 +57,9 @@ isolation model and its limits are documented in
 | Java | 21.0.12 |
 | Spring Boot | 3.5.16 |
 | Build tool | Maven 3.9.16 |
-| Modules | Spring Web, Validation, Actuator |
+| Modules | Spring Web, Validation, Actuator, Security |
+| Authentication | Spring Security 6 + jjwt 0.12.6 (HS256), BCrypt password hashing |
+| Accounts (v1.0) | In-memory concurrent store (not durable) |
 | GraalVM Polyglot API | 23.1.12 (`org.graalvm.polyglot:polyglot`) |
 | Embedded languages | GraalJS 23.1.12 (`js-community`), GraalPy 23.1.12 (`python-community`) |
 | Java execution | JDK `javax.tools.JavaCompiler` + the JDK's own `java` launcher (no extra dependency) |
@@ -54,7 +67,7 @@ isolation model and its limits are documented in
 | Rust / Go execution | Host toolchain (`rustc` / `go`), verified by a real build |
 | R execution | Host interpreter (`Rscript`), verified by a real script run |
 | API documentation | springdoc-openapi 2.8.17 (OpenAPI 3.1 document + Swagger UI) |
-| Tests | JUnit 5, Mockito (via `spring-boot-starter-test`) |
+| Tests | JUnit 5, Mockito (via `spring-boot-starter-test`), Spring Security Test |
 
 GraalJS, GraalPy and Java are always available. C, C++, Rust, Go and R execute
 when their own toolchain is present; the backend scans `PATH` and common install
@@ -92,33 +105,48 @@ Run from this directory:
 
 ## Run
 
+Authentication has no default signing key. Set `POLYGLOTMESH_JWT_SECRET` to at least 32 bytes
+(256 bits, required by HS256) before starting; the application fails fast with an explanatory
+error if it is missing or shorter. Generate a secret with `openssl rand -base64 48` or any
+cryptographically random source. Never commit the value.
+
 ```powershell
+$env:POLYGLOTMESH_JWT_SECRET = "replace-with-at-least-32-random-bytes"
 & "$env:USERPROFILE\.maven\apache-maven-3.9.16\bin\mvn.cmd" spring-boot:run
 ```
 
 or use the packaged jar:
 
 ```powershell
+$env:POLYGLOTMESH_JWT_SECRET = "replace-with-at-least-32-random-bytes"
 & "$env:JAVA_HOME\bin\java.exe" -jar target/polyglotmesh-backend-0.0.1-SNAPSHOT.jar
 ```
 
-The service listens on **http://localhost:8080**.
+The service listens on **http://localhost:8080**. The test suite does not need this variable:
+Maven Surefire supplies a test-only key (`backend/pom.xml`), which is never used by the packaged
+application.
 
 ## Endpoints
 
-| Method | Path | Purpose | Response |
-|---|---|---|---|
-| GET | `/api/health` | Application health for the frontend and smoke tests | `{"status":"UP","application":"PolyglotMesh"}` |
-| GET | `/api/languages` | Read-only capability list | every language with `available` true/false |
-| POST | `/api/execute` | Unified execution endpoint | `200` with the execution result; `501` for a known language without an engine; `429` when over quota/busy; `413` for an oversized body; `400` for invalid input |
-| GET | `/v3/api-docs` | OpenAPI 3.1 document for the public `/api` contract | JSON specification |
-| GET | `/swagger-ui.html` | Interactive Swagger UI (redirects to `/swagger-ui/index.html`) | HTML documentation |
-| GET | `/actuator/health` | Actuator liveness/readiness | `{"status":"UP"}` |
-| GET | `/actuator/info` | Application and build metadata | app name/description plus `build` version and artifact |
-| GET | `/actuator/metrics` | Read-only Micrometer metrics | aggregate counters and timers |
+| Method | Path | Auth | Purpose | Response |
+|---|---|---|---|---|
+| GET | `/api/health` | Public | Application health for the frontend and smoke tests | `{"status":"UP","application":"PolyglotMesh"}` |
+| GET | `/api/languages` | Public | Read-only capability list | every language with `available` true/false |
+| POST | `/api/auth/register` | Public | Create an account and sign in | `201` with `{token, tokenType, expiresInSeconds, user}` and the session cookie; `400` invalid email/password or unknown field; `409` duplicate email; `413` oversized body |
+| POST | `/api/auth/login` | Public | Verify credentials and sign in | `200` with the same body and cookie; `400` malformed request; `401` invalid email or password; `413` oversized body |
+| POST | `/api/auth/logout` | Public | Clear the session cookie | `204 No Content` with an expired `Set-Cookie` |
+| GET | `/api/auth/me` | **Required** | Return the signed-in account | `200` with `{id, email}`; `401` when no valid token is presented |
+| POST | `/api/execute` | **Required** | Unified execution endpoint | `200` with the execution result; `401` without a valid token; `501` for a known language without an engine; `429` when over quota/busy; `413` for an oversized body; `400` for invalid input |
+| GET | `/v3/api-docs` | Public | OpenAPI 3.1 document for the public `/api` contract | JSON specification |
+| GET | `/swagger-ui.html` | Public | Interactive Swagger UI (redirects to `/swagger-ui/index.html`) | HTML documentation |
+| GET | `/actuator/health` | Public | Actuator liveness/readiness | `{"status":"UP"}` |
+| GET | `/actuator/info` | Public | Application and build metadata | app name/description plus `build` version and artifact |
+| GET | `/actuator/metrics` | Public | Read-only Micrometer metrics | aggregate counters and timers |
 
 Only `health`, `info` and `metrics` actuator endpoints are exposed; health details
 are hidden. Actuator endpoints are deliberately absent from the OpenAPI document.
+Unknown `/api/...` paths still return `404` rather than a misleading `401`, because the
+authorization rules match the protected endpoints explicitly.
 
 ## API documentation (OpenAPI / Swagger UI)
 
@@ -130,19 +158,22 @@ Spring Boot 3.5.x and supports Java 21. The generated document follows OpenAPI 3
 | OpenAPI JSON | `/v3/api-docs` | Machine-readable contract used by the contract tests |
 | Swagger UI | `/swagger-ui.html` | Redirects to `/swagger-ui/index.html` |
 
-The document covers `POST /api/execute`, `GET /api/languages` and
-`GET /api/health`: request fields and validation limits, required fields, the
-`ExecutionStatus` values, every response field, and the `400`, `405`, `413`,
-`415`, `429`, `500` and `501` `ApiError` responses. The `429` response documents
-the `Retry-After` header. It states that Java, Python, JavaScript, C, C++, Rust,
-Go and R execute when their runtime or toolchain is present, and that Ruby
+The document covers `POST /api/execute`, `GET /api/languages`, `GET /api/health`
+and the four `/api/auth/*` endpoints: request fields and validation limits, required
+fields, the `ExecutionStatus` values, every response field, and the `400`, `401`,
+`405`, `413`, `415`, `429`, `500` and `501` `ApiError` responses. The `429` response
+documents the `Retry-After` header. It states that Java, Python, JavaScript, C, C++,
+Rust, Go and R execute when their runtime or toolchain is present, and that Ruby
 returns `501`. It also records the default 5 s guest timeout and the separate
 Java/native compile and run budgets. Actuator endpoints are excluded with
 `springdoc.show-actuator=false`.
 
-There is no authentication in this project yet, so the document declares no
-security scheme. Swagger UI is a documentation surface; restrict or disable it at
-the edge in a production deployment.
+Authentication is documented with an HTTP bearer (`bearerAuth`, JWT) security scheme
+declared in `components.securitySchemes`. `POST /api/execute` and `GET /api/auth/me`
+carry the security requirement and document `401`; registration, login and logout are
+public and document their own status codes. Browser clients can use the HttpOnly
+session cookie instead of clicking **Authorize** in Swagger UI. Swagger UI is a
+documentation surface; restrict or disable it at the edge in a production deployment.
 
 ## Execution API
 
@@ -201,12 +232,14 @@ valid and the response is a real execution result, not an API error. For example
 | `CANCELLED` | The request was interrupted or the service is shutting down |
 | `INTERNAL_ERROR` | The server failed for a reason that is not the program's fault; the message is generic |
 
-API-level failures keep their existing HTTP status and `ApiError` shape:
-unknown language `400`, malformed JSON or validation failures `400`, unsupported
-method `405`, oversized body `413`, unsupported content type `415`, known language
-without a runtime `501`, quota/concurrency `429` (with `Retry-After`), and
-unexpected server failures `500`. None of those responses include a `success`,
-`output`, `stderr` or execution `status` field; they use the error shape instead.
+API-level failures keep HTTP status and the uniform `ApiError` shape:
+missing/invalid/expired authentication `401`, unknown language `400`, malformed JSON
+or validation failures `400`, unsupported method `405`, oversized body `413`,
+unsupported content type `415`, known language without a runtime `501`,
+quota/concurrency `429` (with `Retry-After`), and unexpected server failures `500`.
+None of those responses include a `success`, `output`, `stderr` or execution `status`
+field; they use the error shape instead. `403` is returned as a JSON `ApiError` by
+the access-denied handler if a future endpoint ever requires a role.
 
 ### Language discovery
 
@@ -478,7 +511,12 @@ for operating-system or container isolation.
 
 | Layer | Control |
 |---|---|
-| Request size | `RequestSizeLimitFilter` rejects a `POST /api/execute` body larger than `polyglotmesh.security.max-request-bytes` (default 1 MiB) with `413` **before** Jackson parses it. It reads at most limit + 1 bytes, so an attacker cannot make the backend buffer an unbounded payload. |
+| Authentication | Spring Security requires a valid JWT for `POST /api/execute` and `GET /api/auth/me`. All other endpoints keep their previous public behaviour; unknown API paths still return `404`. |
+| Password storage | Passwords are hashed with BCrypt (cost 10) and never stored or logged in plaintext. A dummy hash is compared for unknown emails and wrong-password/unknown-email responses are identical `401 Invalid email or password.` (see `AuthService`). |
+| JWT verification | HS256 tokens are signed with `POLYGLOTMESH_JWT_SECRET` (mandatory, at least 32 bytes, no fallback). Signature, issuer (`polyglotmesh`), expiry (default 1 h) and account existence plus `uid` claim are checked on every request; tokens are never logged. |
+| Browser session | The JWT is set as an HttpOnly, `SameSite=Lax`, `Path=/` cookie (`Secure` when the request is HTTPS); login/register also return it in the JSON body for Bearer clients. CORS allows credentials only for the configured exact origins. |
+| CSRF trade-off | CSRF protection is disabled because the API is stateless and the cookie is `SameSite=Lax`, so browsers do not attach it to cross-site POST/PUT requests. A deployment that accepts cookies cross-site must add CSRF tokens. See [`docs/SECURITY.md`](../docs/SECURITY.md). |
+| Request size | `RequestSizeLimitFilter` rejects a body larger than `polyglotmesh.security.max-request-bytes` (default 1 MiB) on `POST /api/execute` and the auth POST endpoints with `413` **before** Jackson parses it. It reads at most limit + 1 bytes, so an attacker cannot make the backend buffer an unbounded payload. The early `413` keeps CORS headers (including credentials) for allowed origins. |
 | JSON contract | `spring.jackson.deserialization.fail-on-unknown-properties=true` rejects any field other than `language`, `code` and `input` with `400`. Malformed or missing JSON also returns `400`. |
 | Field validation | `@NotBlank` rejects null/blank `code` and `language`; `@Size` caps `language` at 32, `code` at 100,000 and `input` at 10,000 characters. Unknown language ids are rejected with `400` before any executor runs. |
 | Error disclosure | `GlobalExceptionHandler` returns one `ApiError` shape and hides stack traces, exception class names and internal messages on `500`. |
@@ -486,14 +524,45 @@ for operating-system or container isolation.
 | Response headers | Execution responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. |
 | Java execution | Compiled in-process and run in a child JVM with a 128 MB heap, a cleared environment, a private working directory and a kill-on-timeout policy. This is **process isolation, not a security sandbox**: guest Java code can still read and write files and open network connections as the backend user. |
 | Native execution | C, C++, Rust and Go are compiled and linked by a verified local toolchain, then run as a child process; R is run by the verified `Rscript` interpreter. Every case uses a cleared environment, a private working directory and a kill-on-timeout policy. Compilation (when present) and execution have separate budgets. This is **process isolation, not a security sandbox**: native and interpreted code can still access files and the network as the backend user. |
+| Process-tree cleanup | `ProcessTree` snapshots `Process.descendants()` before killing the direct child, terminates parents and descendants, then sweeps survivors. This is a best-effort reliability improvement, still not an OS sandbox or a guarantee: descendants can detach or be re-parented during the snapshot. |
 
 Application-level validation protects the API contract and the backend process;
 it does **not** provide operating-system-level sandboxing. The GraalVM context
 restrictions and the Java child JVM reduce accidental damage, but a determined
 guest program is still constrained mainly by the host account and the absence of
-a container boundary. The full threat model, live Day 28 probe results, residual
-risks and pre-exposure recommendations are in
-[`docs/SECURITY.md`](../docs/SECURITY.md).
+a container boundary. The full threat model, residual risks and pre-exposure
+recommendations are in [`docs/SECURITY.md`](../docs/SECURITY.md); Day 29's
+authentication design, verification results and remaining gaps are in
+[`docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md`](../docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md).
+
+### Authentication and authorization (Day 29)
+
+- **Accounts** live in `UserStore`, an in-memory `ConcurrentHashMap`; registration uses
+  `putIfAbsent` so concurrent registrations cannot create duplicates. Accounts do not
+  survive a restart and are not shared between instances. No database or migration was
+  added.
+- **Email** is trimmed and lower-cased before storage/lookup. Registration requires a
+  valid address of at most 254 characters and a password of 8–72 characters with at least
+  one letter and one digit; passwords longer than 72 UTF-8 bytes are rejected rather than
+  truncated by BCrypt. Unknown JSON fields are rejected (`400`).
+- **Tokens** carry `sub` (normalised email), `uid` (account UUID), `iss=polyglotmesh`,
+  `iat` and `exp`; lifetime is `polyglotmesh.jwt.expiration` (default `1h`). A token is
+  accepted only if its signature, issuer and expiry verify **and** the account still
+  exists with the matching `uid`. Invalid tokens leave the request anonymous; protected
+  endpoints answer `401` with `ApiError`; public endpoints are unaffected.
+- **Login** returns the same `401` message for an unknown address and a wrong password
+  and always performs a BCrypt comparison (using a dummy hash when needed). Duplicate
+  registration returns `409 An account with this email already exists.` (an intentional
+  account-existence signal).
+- **Logout** clears the cookie with `Max-Age=0`; the service is stateless, so it does not
+  keep a revocation list. A copied token remains valid until it expires.
+- **Cookies** are `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when the request
+  itself is HTTPS. Forwarded headers are not trusted by default; behind a TLS-terminating
+  proxy configure the proxy/Servlet container accordingly.
+- **Errors** keep the single `ApiError` contract: `400` for validation/bad account
+  details, `401` for invalid credentials or missing/invalid token, `409` for duplicate
+  email, `403` JSON for future role denials, and `500` never exposes stack traces or
+  exception internals.
 
 ## Architecture
 
@@ -501,10 +570,13 @@ risks and pre-exposure recommendations are in
 HTTP -> RequestIdFilter          (correlation id, MDC, X-Request-Id)
           |
           v
-        RequestSizeLimitFilter   (POST /api/execute body cap; 413 before parsing)
+        RequestSizeLimitFilter   (body cap on POST /api/execute and /api/auth/*; 413 before parsing)
           |
           v
-        ExecutionController      (validation, status codes)
+        Spring Security          (CORS, JwtAuthenticationFilter -> SecurityContext;
+          |                       /api/execute and /api/auth/me require authentication; 401 ApiError)
+          v
+        Controller               (AuthController or ExecutionController; validation, status codes)
           |
           v
         ExecutionGate            (per-client quota + bounded concurrency; 429)
@@ -538,10 +610,23 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
 - `RequestIdFilter` assigns a safe correlation id (or keeps a well-formed
   caller-supplied one), publishes it as `X-Request-Id`, and puts it in the MDC so
   every log line from that request can be correlated.
-- `RequestSizeLimitFilter` runs before Spring MVC on `POST /api/execute`, reads at
-  most the configured limit + 1 bytes, and returns `413` before Jackson parses an
-  oversized body. It also sets `X-Content-Type-Options: nosniff` and
-  `Cache-Control: no-store` on execution responses.
+- `RequestSizeLimitFilter` runs before Spring MVC on `POST /api/execute` and the auth
+  POST endpoints, reads at most the configured limit + 1 bytes, and returns `413`
+  before Jackson parses an oversized body. It also sets `X-Content-Type-Options:
+  nosniff` and `Cache-Control: no-store` on those responses.
+- `SecurityConfig` defines the stateless filter chain (`SessionCreationPolicy.STATELESS`,
+  CSRF/basic/formLogin/logout disabled), permits the public endpoints explicitly, requires
+  authentication for `POST /api/execute` and `GET /api/auth/me`, and wires
+  `JwtAuthenticationFilter` before `UsernamePasswordAuthenticationFilter`.
+  `JwtAuthenticationFilter` resolves the token from the `polyglotmesh_token` cookie or
+  the `Authorization: Bearer` header, verifies it via `JwtService`, checks the account in
+  `UserStore` and sets a `ROLE_USER` authentication. `RestAuthenticationEntryPoint` and
+  `RestAccessDeniedHandler` return `401`/`403` `ApiError` JSON instead of HTML.
+- `AuthController` exposes `POST /api/auth/register`, `POST /api/auth/login`,
+  `POST /api/auth/logout` and `GET /api/auth/me`. `AuthService` handles hashing,
+  duplicate detection, timing-equalised login failure and token issuance; `AuthCookies`
+  writes/clears the HttpOnly cookie. `JwtService` refuses to start without a valid
+  `POLYGLOTMESH_JWT_SECRET`.
 - `ExecutionTelemetry` records one counter and one timer per completed execution,
   tagged by language and outcome, and writes one structured log line. It never
   receives source code, stdin or program output.
@@ -601,8 +686,11 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
 | `springdoc.swagger-ui.path` | `/swagger-ui.html`; Swagger UI shortcut (serves `/swagger-ui/index.html`) |
 | `springdoc.show-actuator` | `false`; actuator endpoints stay out of the public API document |
 | `spring.jackson.deserialization.fail-on-unknown-properties` | `true`; unknown JSON fields are rejected instead of ignored |
-| `polyglotmesh.security.max-request-bytes` | `1048576` (1 MiB); byte limit for a `POST /api/execute` body, enforced before JSON parsing |
-| `polyglotmesh.cors.allowed-origins` | `http://localhost:5173`, `http://127.0.0.1:5173` |
+| `polyglotmesh.jwt.secret` | `${POLYGLOTMESH_JWT_SECRET:}`; no default, must be at least 32 bytes or startup fails |
+| `polyglotmesh.jwt.expiration` | `1h`; issued JWT lifetime (also the session cookie `Max-Age`) |
+| `polyglotmesh.jwt.issuer` | `polyglotmesh`; required `iss` claim on verification |
+| `polyglotmesh.security.max-request-bytes` | `1048576` (1 MiB); byte limit for `POST /api/execute` and auth POST bodies, enforced before JSON parsing |
+| `polyglotmesh.cors.allowed-origins` | `http://localhost:5173`, `http://127.0.0.1:5173`; exact origins only, with credentials allowed |
 | `polyglotmesh.graalvm.enabled` | `true`; master switch for the GraalVM engine (JavaScript/Python). Java uses the JDK toolchain independently. |
 | `polyglotmesh.graalvm.setup-timeout` | `60s`; context creation plus stdin installation, separate from guest execution |
 | `polyglotmesh.graalvm.execution-timeout` | `5s`; guest-code evaluation only (not context setup, not Java) |
@@ -641,9 +729,11 @@ not charged to the program, and guest code still gets only 5 s. Do not lower the
 compile budget to the execution budget: `javac` cold-start and slow disks need
 the larger allowance. Lower a value only after measuring the host.
 
-CORS applies to `/api/**` only and deliberately does not use `*`, so the API is
-not opened to arbitrary browser origins. Add the Vite preview origin (4173) or a
-deployed origin to the property when there is a real need.
+CORS applies to `/api/**` only, allows credentials for the browser's HttpOnly session
+cookie, and deliberately does not use `*`, so the API is not opened to arbitrary browser
+origins. Add the Vite preview origin (4173) or a deployed origin to the property when there
+is a real need. In production set `POLYGLOTMESH_JWT_SECRET` from a secret manager at
+least 32 bytes long; rotating it invalidates all existing tokens immediately.
 
 ## Operations
 
@@ -735,11 +825,39 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 | `RequestIdFilterTest` | Correlation id generation, echo of well-formed ids, rejection of unsafe values, and MDC lifecycle/restoration |
 | `ExecutionTelemetryTest` | Counter and timer tags/durations; the log line carries metadata and request id but never program text |
 | `ObservabilityIntegrationTest` | End-to-end `X-Request-Id` generation/echo/replacement, execution counters and timers, and the exposed metrics endpoint |
+| `JwtServiceTest` | Issued claims (subject, `uid`, issuer, expiry), rejection of tokens signed with another key, expired tokens, foreign issuers, malformed/tampered tokens, and fail-fast startup for missing or short secrets |
+| `AuthServiceTest` | Registration hashes with BCrypt and never stores plaintext, case/space-insensitive duplicate rejection, login with correct/wrong password and unknown email (identical error), >72-byte UTF-8 password rejection, token lifetime |
+| `AuthIntegrationTest` | End-to-end register (201, cookie flags, no secrets in body), duplicate (409), invalid email/weak password/unknown field (400), oversized auth body (413), CORS credentials for allowed origin, login success and generic 401, `/api/execute` 401/200 with Bearer and cookie, `/api/auth/me` 401/200, malformed/tampered/expired/foreign/unknown-user tokens (401), logout (204 `Max-Age=0`), public endpoints and unknown paths (`404`) |
+| `ProcessTreeTest` | On Windows: snapshots and terminates a spawned descendant tree and tolerates an already-exited process |
+| `AuthenticatedApiTestSupport` | Shared base for the existing integration suites: registers/logs in through the public endpoints before each test and restores the shared `TestRestTemplate` interceptor afterwards so anonymous tests stay anonymous |
+
+The Day 29 test suites also cover the modified `RequestSizeLimitFilterTest` (auth POST
+limit, credential CORS header, unguarded paths), `CorsConfigurationTest` (allowed origin,
+preflight and `Access-Control-Allow-Credentials`, rejected origin) and
+`ApiDocumentationIntegrationTest` (auth paths, bearer scheme, `401` on execute).
 
 ## Verification
 
 Recorded on the development machine; timings vary, functional results matter.
 
+- Day 29 (16 December 2026), `mvn -o test`: **270 tests, 0 failures, 0 errors,
+  15 skipped**; `BUILD SUCCESS` in 6 min 38 s. The new suites are
+  `JwtServiceTest` (8), `AuthServiceTest` (6), `AuthIntegrationTest` (15) and
+  `ProcessTreeTest` (2), plus updated `RequestSizeLimitFilterTest` (5),
+  `CorsConfigurationTest` (4) and `ApiDocumentationIntegrationTest` (14). The 14
+  existing integration suites now extend `AuthenticatedApiTestSupport`, which
+  registers and logs in through the public endpoints and attaches the bearer
+  token without weakening any assertion. The live jar (with a temporary signing
+  secret) passed **25/25** auth/CORS/413 checks: register `201` with
+  `HttpOnly`/`SameSite=Lax`/`Path=/`/`Max-Age=3600` cookie and credentials CORS,
+  duplicate `409`, validation `400`, generic wrong-password/unknown-email `401`,
+  normalised login `200`, `/api/auth/me` and `/api/execute` `401`/`200` with
+  cookie and Bearer, tampered token `401`, preflight, oversized execute/auth
+  `413`, logout `204 Max-Age=0`, public languages `200`, unknown API path `404`;
+  logs contained no secret, password or token, and startup without
+  `POLYGLOTMESH_JWT_SECRET` exited with code 1 and an explanatory error. The
+  frontend passed `npm test` (56 tests, 6 files), `npm run lint` and
+  `npm run build`.
 - Day 27 (13 December 2026), `mvn test`: **237 tests, 0 failures, 0 errors,
   15 skipped**; `BUILD SUCCESS`. The two new tests in
   `LanguageAvailabilityContractIntegrationTest` read `GET /api/languages` and
@@ -933,17 +1051,31 @@ Recorded on the development machine; timings vary, functional results matter.
 - These are application-level controls. They do not create an operating-system
   sandbox, a container boundary or a network policy; run the service in a
   restricted account or container for real isolation.
-- **Process-tree termination is incomplete.** Timeouts call `destroyForcibly()`
-  on the direct child only. A guest that spawns its own children can leave
-  grandchildren running after the request returns. Windows Job Objects or Linux
-  cgroups/PID namespaces are needed to kill the whole tree.
+- **Process-tree termination is best-effort, not a guarantee.** Timeouts now call
+  `ProcessTree.destroyForcibly`, which snapshots descendants and terminates the
+  parent and captured descendants. A guest that detaches or re-parents a child
+  during the snapshot, or spawns faster than the sweep, can still leave processes
+  running. Windows Job Objects or Linux cgroups/PID namespaces are still required
+  for an authoritative kill.
 - **Native program memory is not capped.** The Java child has `-Xmx128m`, but
   compiled and interpreted native programs have no equivalent limit. Only
   wall-clock time is bounded, so a native program can consume host memory until
   the OS or container stops it.
-- **There is no authentication.** Anyone who can reach the endpoint can execute
-  code, subject only to the in-memory per-address quota. Per-user identity and
-  quotas belong to the planned account work.
+- **Accounts and tokens are in-memory/stateless.** `POST /api/execute` and
+  `GET /api/auth/me` require a valid JWT (Day 29), but `UserStore` is an
+  in-memory map: accounts disappear on restart and are not shared between
+  instances. There is no refresh token, password reset, email verification or
+  server-side revocation list; logout only clears the cookie, so a copied token
+  stays valid until it expires (default 1 h). Registration deliberately reveals
+  whether an email is already registered (`409`), and login has no dedicated
+  brute-force throttle beyond the general per-address execution quota. The
+  execution quota is keyed by remote address, not by account identity.
+- **Cookie/CSRF deployment assumptions.** The session cookie is HttpOnly,
+  `SameSite=Lax` and `Secure` only when the request itself is HTTPS; behind a
+  TLS-terminating proxy configure forwarded/secure handling deliberately. CSRF
+  protection is disabled in favour of stateless `SameSite=Lax`; accepting cookies
+  cross-site would require CSRF tokens. Rotating `POLYGLOTMESH_JWT_SECRET`
+  invalidates all tokens.
 - On the stock JDK 21 used here, GraalJS and GraalPy run in Truffle's fallback
   interpreter mode (no runtime compilation). Starting the jar on the installed
   GraalVM JDK enables compiled execution, but that is not required for
@@ -957,7 +1089,8 @@ Recorded on the development machine; timings vary, functional results matter.
   Python-level mitigation, not an OS boundary; native access is separately
   disabled, so a guest cannot re-read the process environment through a native
   extension.
-- No authentication, database or persistence.
+- No database or server-side persistence: accounts live in memory and execution
+  history lives only in the browser. There is no shared/persistent user store yet.
 - Standard input is language-idiomatic: `readLine()`/`readAll()` for JavaScript,
   real `sys.stdin`/`input()` for Python, the child's real `System.in` for Java,
   and the process's real stdin for C, C++, Rust, Go and R (`scanf`, `std::cin`,

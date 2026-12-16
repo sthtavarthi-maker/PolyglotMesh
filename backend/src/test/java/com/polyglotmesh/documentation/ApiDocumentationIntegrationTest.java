@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.polyglotmesh.executor.CodeExecutor;
+import com.polyglotmesh.support.AuthenticatedApiTestSupport;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -41,7 +42,7 @@ import org.springframework.http.ResponseEntity;
             "polyglotmesh.graalvm.setup-timeout=180s",
             "polyglotmesh.execution.rate-limit-enabled=false"
         })
-class ApiDocumentationIntegrationTest {
+class ApiDocumentationIntegrationTest extends AuthenticatedApiTestSupport {
 
     private static final List<String> LANGUAGE_IDS = List.of(
             "java", "python", "javascript", "ruby", "c", "cpp", "rust", "go", "r");
@@ -84,7 +85,10 @@ class ApiDocumentationIntegrationTest {
         assertThat(document.path("info").path("description").asText())
                 .contains("Java, Python, JavaScript, C, C++, Rust, Go and R")
                 .contains("returns 501")
-                .contains("HTTP 200");
+                .contains("HTTP 200")
+                .contains("Authentication is required for POST /api/execute");
+        assertThat(document.path("components").path("securitySchemes")
+                .path("bearerAuth").path("scheme").asText()).isEqualTo("bearer");
     }
 
     @Test
@@ -92,7 +96,14 @@ class ApiDocumentationIntegrationTest {
         Set<String> paths = fieldNames(openApiDocument().path("paths"));
 
         assertThat(paths)
-                .containsExactlyInAnyOrder("/api/execute", "/api/languages", "/api/health");
+                .containsExactlyInAnyOrder(
+                        "/api/execute",
+                        "/api/languages",
+                        "/api/health",
+                        "/api/auth/register",
+                        "/api/auth/login",
+                        "/api/auth/logout",
+                        "/api/auth/me");
         assertThat(paths).noneMatch(path -> path.startsWith("/actuator"));
     }
 
@@ -107,13 +118,16 @@ class ApiDocumentationIntegrationTest {
         assertThat(schemaRef(operation.path("requestBody")))
                 .isEqualTo("#/components/schemas/ExecutionRequest");
 
+        assertThat(operation.path("security").toString()).contains("bearerAuth");
+
         JsonNode responses = operation.path("responses");
         assertThat(fieldNames(responses))
                 .containsExactlyInAnyOrder(
-                        "200", "400", "405", "413", "415", "429", "500", "501");
+                        "200", "400", "401", "405", "413", "415", "429", "500", "501");
         assertThat(schemaRef(responses.path("200")))
                 .isEqualTo("#/components/schemas/ExecutionResponse");
-        for (String errorCode : List.of("400", "405", "413", "415", "429", "500", "501")) {
+        for (String errorCode
+                : List.of("400", "401", "405", "413", "415", "429", "500", "501")) {
             assertThat(schemaRef(responses.path(errorCode)))
                     .as("error schema for HTTP %s", errorCode)
                     .isEqualTo("#/components/schemas/ApiError");

@@ -3,6 +3,7 @@ package com.polyglotmesh.observability;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.polyglotmesh.support.AuthenticatedApiTestSupport;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -29,7 +30,7 @@ import org.springframework.http.ResponseEntity;
             "polyglotmesh.graalvm.setup-timeout=180s",
             "polyglotmesh.execution.rate-limit-enabled=false"
         })
-class ObservabilityIntegrationTest {
+class ObservabilityIntegrationTest extends AuthenticatedApiTestSupport {
 
     private static final String UUID_PATTERN =
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";

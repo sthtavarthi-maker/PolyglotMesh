@@ -38,10 +38,48 @@ class RequestSizeLimitFilterTest {
         assertThat(response.getStatus()).isEqualTo(413);
         assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN))
                 .isEqualTo(VITE_ORIGIN);
+        assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS))
+                .isEqualTo("true");
         assertThat(response.getHeader(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS))
                 .isEqualTo("X-Request-Id");
         assertThat(response.getHeader(HttpHeaders.VARY)).contains(HttpHeaders.ORIGIN);
         assertThat(response.getContentAsString()).contains("64-byte limit");
+    }
+
+    @Test
+    void oversizedAuthRequestIsRejectedBeforeParsing() throws Exception {
+        RequestSizeLimitFilter filter = filter();
+        MockHttpServletRequest request =
+                new MockHttpServletRequest("POST", "/api/auth/register");
+        request.setContentType("application/json");
+        request.setContent(("{\"email\":\"" + "a".repeat(MAX_BYTES) + "\"}")
+                .getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainCalled = new AtomicBoolean();
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) ->
+                chainCalled.set(true));
+
+        assertThat(chainCalled).isFalse();
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(response.getContentAsString()).contains("64-byte limit");
+    }
+
+    @Test
+    void unguardedEndpointsAreNotBufferedOrLimited() throws Exception {
+        RequestSizeLimitFilter filter = filter();
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/other");
+        request.setContentType("application/json");
+        request.setContent(("{\"value\":\"" + "x".repeat(MAX_BYTES) + "\"}")
+                .getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean chainCalled = new AtomicBoolean();
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) ->
+                chainCalled.set(true));
+
+        assertThat(chainCalled).isTrue();
+        assertThat(response.getStatus()).isEqualTo(200);
     }
 
     @Test

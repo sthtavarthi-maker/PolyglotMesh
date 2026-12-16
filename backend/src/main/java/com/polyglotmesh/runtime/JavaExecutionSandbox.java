@@ -316,8 +316,7 @@ public class JavaExecutionSandbox {
                     process.waitFor(executionProperties.javaExecutionTimeoutMillis(),
                             TimeUnit.MILLISECONDS);
             if (!finished) {
-                process.destroyForcibly();
-                process.waitFor(2, TimeUnit.SECONDS);
+                ProcessTree.destroyForcibly(process);
             }
             stdoutReader.join(2_000);
             stderrReader.join(2_000);
@@ -347,7 +346,7 @@ public class JavaExecutionSandbox {
         } finally {
             runningProcesses.remove(process);
             if (process.isAlive()) {
-                process.destroyForcibly();
+                ProcessTree.destroyForcibly(process);
             }
         }
     }
@@ -451,7 +450,7 @@ public class JavaExecutionSandbox {
         compilerExecutor.shutdownNow();
         cleanupExecutor.shutdownNow();
         for (Process process : runningProcesses) {
-            process.destroyForcibly();
+            ProcessTree.destroyForcibly(process);
         }
         runningProcesses.clear();
         for (Path workDir : activeWorkDirs) {

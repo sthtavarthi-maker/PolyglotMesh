@@ -31,14 +31,15 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Rejects execution request bodies that exceed the configured byte limit.
+ * Rejects request bodies that exceed the configured byte limit.
  *
  * <p>Field-level validation runs after Jackson has parsed the whole body, so an
  * attacker could otherwise send an arbitrarily large payload and make the
  * backend buffer it before receiving a 400. This filter reads at most
  * {@code maxRequestBytes + 1} bytes, returns 413 as soon as the limit is
- * crossed, and forwards an in-memory copy to Spring MVC. No other endpoint is
- * buffered.</p>
+ * crossed, and forwards an in-memory copy to Spring MVC. It guards the JSON
+ * POST endpoints: code execution and the authentication endpoints. Other
+ * requests are not buffered.</p>
  *
  * <p>The limit is intentionally larger than the source and stdin field limits:
  * JSON escaping can expand a valid 100,000-character program. It is a guard
@@ -48,7 +49,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class RequestSizeLimitFilter extends OncePerRequestFilter {
 
-    static final String EXECUTION_PATH = "/api/execute";
+    private static final Set<String> LIMITED_PATHS = Set.of(
+            "/api/execute",
+            "/api/auth/register",
+            "/api/auth/login",
+            "/api/auth/logout");
 
     private final ObjectMapper objectMapper;
     private final int maxRequestBytes;
@@ -71,7 +76,7 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
-        return !EXECUTION_PATH.equals(executionPath(request));
+        return !LIMITED_PATHS.contains(normalisedPath(request));
     }
 
     /**
@@ -80,7 +85,7 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
      * {@code /api/execute;jsessionid=x} or {@code /api/execute/} could reach the
      * controller while skipping the size guard.
      */
-    private static String executionPath(HttpServletRequest request) {
+    private static String normalisedPath(HttpServletRequest request) {
         String uri = request.getRequestURI();
         String contextPath = request.getContextPath();
         String path = contextPath.isEmpty() ? uri : uri.substring(contextPath.length());
@@ -151,6 +156,9 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
         String origin = request.getHeader(HttpHeaders.ORIGIN);
         if (origin != null && allowedOrigins.contains(origin)) {
             response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            // The browser client sends its HttpOnly session cookie, so the
+            // early response must opt in to credentials as well.
+            response.setHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
             response.setHeader(
                     HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS,
                     RequestIdFilter.REQUEST_ID_HEADER);

@@ -33,6 +33,7 @@ class CorsConfigurationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getAccessControlAllowOrigin())
                 .isEqualTo(VITE_DEV_ORIGIN);
+        assertThat(response.getHeaders().getAccessControlAllowCredentials()).isTrue();
     }
 
     @Test
@@ -48,6 +49,7 @@ class CorsConfigurationTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getAccessControlAllowOrigin())
                 .isEqualTo(VITE_DEV_ORIGIN);
+        assertThat(response.getHeaders().getAccessControlAllowCredentials()).isTrue();
         assertThat(response.getHeaders().getAccessControlAllowMethods())
                 .contains(HttpMethod.POST);
     }
@@ -68,6 +70,8 @@ class CorsConfigurationTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getHeaders().getAccessControlAllowOrigin()).isNull();
+        // Spring writes "false" rather than omitting the header for a rejected origin.
+        assertThat(response.getHeaders().getAccessControlAllowCredentials()).isFalse();
     }
 
     private ResponseEntity<String> get(String path, String origin) {

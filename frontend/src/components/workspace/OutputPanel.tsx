@@ -422,6 +422,10 @@ function errorHint(httpStatus: number | undefined) {
       return 'Start the backend, then run again. The default address is http://localhost:8080.'
     case 400:
       return 'The backend rejected the request. Check the selected language and the code.'
+    case 401:
+      return 'Sign in again to run code. Your session may have expired.'
+    case 403:
+      return 'Your account is not allowed to perform this action.'
     case 405:
       return 'The backend rejected the HTTP method. Use the Run button rather than a direct request.'
     case 413:

@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -47,18 +48,24 @@ public class ExecutionController {
     @Operation(
             summary = "Execute a program",
             description = """
-                    Runs source code in the selected language's sandbox. Program-level failures
-                    (compilation errors, syntax errors, runtime exceptions and timeouts) return
-                    HTTP 200 with `success=false` and a classified `status`. Request-level
-                    failures return 400, 405, 413, 415, 429, 500 or 501 with an ApiError body.
+                    Runs source code in the selected language's sandbox. Requires a valid JWT
+                    (HttpOnly session cookie or `Authorization: Bearer <token>`). Program-level
+                    failures (compilation errors, syntax errors, runtime exceptions and timeouts)
+                    return HTTP 200 with `success=false` and a classified `status`. Request-level
+                    failures return 400, 401, 405, 413, 415, 429, 500 or 501 with an ApiError body.
                     Guest execution is bounded by a wall-clock timeout (5 s by default); Java
                     compilation and child-JVM execution have separate 20 s and 10 s budgets.
                     """)
+    @SecurityRequirement(name = "bearerAuth")
     @ApiResponses({
         @ApiResponse(
                 responseCode = "200",
                 description = "Execution completed; inspect success and status",
                 content = @Content(schema = @Schema(implementation = ExecutionResponse.class))),
+        @ApiResponse(
+                responseCode = "401",
+                description = "Missing, invalid or expired authentication token",
+                content = @Content(schema = @Schema(implementation = ApiError.class))),
         @ApiResponse(
                 responseCode = "400",
                 description = "Invalid request, missing field or unknown language",

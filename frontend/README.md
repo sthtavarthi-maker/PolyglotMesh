@@ -90,14 +90,52 @@ tracked with a `.gitkeep` file.
 
 | Path | Component | Purpose |
 |---|---|---|
-| `/` | `pages/HomePage.tsx` | Landing page (full content arrives on Day 5) |
-| `/workspace` | `pages/WorkspacePage.tsx` | Compiler workspace with the Monaco editor |
+| `/` | `pages/HomePage.tsx` | Landing page |
+| `/login` | `pages/LoginPage.tsx` | Sign in with email and password |
+| `/register` | `pages/RegisterPage.tsx` | Create an account; signs in on success |
+| `/workspace` | `pages/WorkspacePage.tsx` | Compiler workspace with the Monaco editor; **requires sign-in** |
 | `*` | `pages/NotFoundPage.tsx` | 404 fallback |
 
 Routing uses `react-router-dom` with `BrowserRouter` mounted in `main.tsx`. Routes are declared
 in `App.tsx` as children of `components/layout/AppLayout.tsx`, so every page automatically gets
-the shared header, footer and skip link. Each page sets its own tab title through the
-`hooks/useDocumentTitle.ts` hook.
+the shared header, footer and skip link. `/workspace` sits behind `components/auth/RequireAuth.tsx`;
+anonymous visitors are redirected to `/login` and returned to their original destination after
+signing in. Each page sets its own tab title through the `hooks/useDocumentTitle.ts` hook.
+
+## Authentication
+
+Day 29 adds browser authentication backed by the Spring Security JWT API in the backend.
+
+- **Pages and guard.** `pages/LoginPage.tsx` and `pages/RegisterPage.tsx` share
+  `components/auth/AuthCard.tsx` and `AuthField.tsx`, matching the dark surface tokens. The
+  header shows the signed-in email and **Sign out**, or **Sign in** when anonymous. The register
+  form asks for email, password and confirmation.
+- **Client-side validation** lives in `lib/authValidation.ts` and mirrors the backend policy:
+  valid email up to 254 characters; password 8–72 characters, at most 72 UTF-8 bytes, with at
+  least one letter and one digit; confirmation must match. Errors are shown per field with
+  `aria-invalid` and `aria-describedby`; the backend still re-validates everything.
+- **API service.** `services/authApi.ts` calls `POST /api/auth/register`, `POST /api/auth/login`,
+  `POST /api/auth/logout` and `GET /api/auth/me` with `credentials: 'include'` so the browser
+  sends and stores the `HttpOnly`, `SameSite=Lax` session cookie. The service parses the uniform
+  `ApiError` body for readable messages and times out after 15 seconds. It deliberately discards
+  the `token` field from the login/register response: the browser relies only on the cookie, and
+  nothing is written to `localStorage` or `sessionStorage`.
+- **Session state.** `context/AuthProvider.tsx` asks `GET /api/auth/me` once on load, keeping
+  `loading`, `authenticated` or `anonymous` state. Login/register update it on success; sign-out
+  calls the logout endpoint and clears it, showing an error and keeping the session if logout
+  fails.
+- **Expired or rejected tokens.** When `POST /api/execute` returns `401`, `WorkspacePage` calls
+  `expireSession()`, `RequireAuth` redirects to `/login`, and the sign-in page shows
+  "Your session expired. Sign in again to continue." The output panel also has a `401`/`403`
+  hint for request failures. After signing in again the user returns to `/workspace`.
+- **Safe redirects.** `lib/authRedirect.ts` accepts only internal paths for the post-login
+  destination (rejecting protocol-relative URLs such as `//evil.example`).
+- **Tests.** `lib/authValidation.test.ts`, `lib/authRedirect.test.ts`,
+  `services/authApi.test.ts` (mocked `fetch`) and `pages/AuthPages.test.tsx` (jsdom +
+  Testing Library, with `fetch` stubbed and web storage checked to stay empty) cover validation,
+  API requests, cookie credentials, error messages, route guarding, redirect-back, sign-out,
+  logout failure and session expiry. The Vitest config includes `.tsx` tests; `jsdom`,
+  `@testing-library/react` and `@testing-library/dom` are dev dependencies.
 
 ## Styling
 
@@ -182,10 +220,12 @@ Behaviour implemented today:
 
 ### Execution API
 
-`src/services/executionApi.ts` posts to `/api/execute` through `fetch`, with a 90-second
-`AbortController` timeout. The contract types live in `src/types/execution.ts`. The base URL is
+`src/services/executionApi.ts` posts to `/api/execute` through `fetch` with
+`credentials: 'include'` (the session cookie) and a 90-second `AbortController` timeout.
+The contract types live in `src/types/execution.ts`. The base URL is
 `import.meta.env.VITE_API_BASE_URL` or `http://localhost:8080` when it is unset; it is shared
-through `src/services/apiBaseUrl.ts`.
+through `src/services/apiBaseUrl.ts`. A `401` response is treated as an expired/rejected session
+and sends the user back to sign-in as described under [Authentication](#authentication).
 
 `src/services/languageApi.ts` reads `GET /api/languages` with a 10-second timeout and validates the
 shape before use. The workspace treats that list as authoritative: a language is runnable only
@@ -199,9 +239,8 @@ request timed out.
 
 ### Execution history
 
-The backend is stateless and has no accounts, database or user identifiers, so there is no
-server-side history to query. Rather than inventing an identity system, the workspace keeps a
-small, clearly scoped history in this browser:
+Execution history is still browser-local, not an account feature: the backend has no database or
+server-side history to query. The workspace keeps a small, clearly scoped history in this browser:
 
 - Storage key `polyglotmesh:execution-history:v1`, newest entry first, capped at **20 runs**.
 - Only completed program-level results are saved. Request-level failures (network errors,
@@ -214,9 +253,10 @@ small, clearly scoped history in this browser:
 - Invalid individual entries are skipped; corrupt JSON shows a warning and is replaced by the
   next successful run. Unavailable storage shows a notice, and a full quota drops the oldest
   entries until the new run fits.
-- The history is per browser profile, not per user: it is not synced or encrypted, and clearing
-  site data removes it. It stores full source and stdin, so do not paste secrets into the editor.
-  Server-side history belongs to the planned account work and is not implemented.
+- The history is per browser profile, not per signed-in account: every account using that
+  browser profile sees the same list, it is not synced or encrypted, and clearing site data
+  removes it. It stores full source and stdin, so do not paste secrets into the editor.
+  Server-side history is still not implemented.
 
 The storage, validation and quota behaviour is covered by
 `src/lib/executionHistory.test.ts` (Vitest, no DOM required).
@@ -247,6 +287,13 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
 
 ## Status
 
+Day 29 adds authentication: `/login` and `/register` pages, a route guard on `/workspace`, header
+account controls with sign-out, session restore from the HttpOnly cookie, expired-session
+redirect with a clear notice, and validation/error states. No credential or token is stored in
+web storage. The test suite now has 56 tests across 6 files (auth validation, redirects, auth API
+and page/session tests added to the existing history and language API tests); `npm run lint` and
+`npm run build` pass.
+
 Week 4 complete, Day 28 — the compiler workspace runs on Monaco with nine language modes, per-language
 starter programs, file extensions, tab sizes and independent drafts, plus dark / light editor
 themes. On load the workspace reads the backend's language capabilities and enables Run only for
@@ -263,9 +310,10 @@ Python, JavaScript, C and C++ were enabled and executed real programs. Day 28 re
 a browser against the live backend for all nine languages: the five runnable languages kept Run
 enabled, the other four stayed disabled with a language-specific note, and a real JavaScript run
 showed `Hello PolyglotMesh!`, `SUCCESS`, an execution time of 85 ms and a new history entry. The
-request-level hints for `400`, `405`, `413`, `415`, `429`, `500` and `501` were reviewed alongside
-the live backend contract. The first Python run after a cold backend start can be slow because
+request-level hints for `400`, `401`, `403`, `405`, `413`, `415`, `429`, `500` and `501` were
+reviewed alongside the live backend contract. The first Python run after a cold backend start can be slow because
 GraalPy initialises on demand; warm runs are fast.
 
 Save and Share are not implemented. Execution requires the backend at
-`http://localhost:8080` (or the configured `VITE_API_BASE_URL`).
+`http://localhost:8080` (or the configured `VITE_API_BASE_URL`) running with
+`POLYGLOTMESH_JWT_SECRET` set, and signing in or registering before opening `/workspace`.

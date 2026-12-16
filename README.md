@@ -6,7 +6,7 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 4 complete — full-system testing and final stabilization (Day 28).
+> **Project status:** Week 4 complete; Day 29 adds essential authentication and security hardening.
 > The REST backend executes Java, Python, JavaScript, C, C++, Rust, Go and R for real when their
 > runtime or toolchain is installed, reports available
 > languages, enforces rate/concurrency limits, validates and size-limits requests, bounds setup,
@@ -38,8 +38,17 @@ judge is involved.
 > security probes against the live API, browser verification of Run gating and error handling,
 > and the complete regression suites (237 backend tests, 18 frontend tests). It also publishes the
 > [`security model`](docs/SECURITY.md) and the
-> [`Day 28 verification report`](docs/DAY28_FINAL_VERIFICATION.md). The backend stays stateless —
-> there is still no authentication or server-side history.
+> [`Day 28 verification report`](docs/DAY28_FINAL_VERIFICATION.md).
+> Day 29 adds essential authentication and security hardening: Spring Security with stateless JWT
+> (HS256 via jjwt), registration, login, logout and session lookup endpoints, BCrypt password
+> hashing, an HttpOnly `SameSite=Lax` session cookie (also accepted as `Authorization: Bearer` for
+> non-browser clients), and protection for `POST /api/execute` and `GET /api/auth/me`. The frontend
+> adds sign-in and registration pages, a protected workspace route, sign-out, expired-session
+> handling and never stores credentials in web storage. Execution cleanup now kills the captured
+> process tree on a best-effort basis. Accounts are held in memory for v1.0, the signing key must be
+> supplied through `POLYGLOTMESH_JWT_SECRET`, and the backend still has no database or server-side
+> history. Results and limitations are in the
+> [`Day 29 report`](docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md).
 > Ruby remains editor-only because neither a Ruby runtime nor an adapter is present; Rust, Go and R
 > are editor-only only on hosts where their toolchains are missing.
 
@@ -52,7 +61,6 @@ judge is involved.
 - Program input (stdin) and output panels
 - Save and share code snippets
 - Light and dark editor themes
-- Account authentication with JWT
 - Execution powered by the GraalVM Polyglot API (Java, Python and JavaScript) plus verified
   host toolchains for C, C++, Rust, Go and R (Ruby is the remaining editor mode without an
   execution integration)
@@ -66,8 +74,8 @@ judge is involved.
 | Polyglot integration | GraalVM Polyglot API |
 | Build tool | Maven |
 | Backend framework | Spring Boot |
-| Authentication | Spring Security + JWT |
-| Database | MySQL |
+| Authentication | Spring Security + JWT (jjwt 0.12.6), implemented Day 29 |
+| Database | MySQL — planned; accounts are in memory today |
 | Frontend | React.js + TypeScript |
 | Frontend build tool | Vite |
 | UI styling | Tailwind CSS |
@@ -75,8 +83,9 @@ judge is involved.
 | API style | REST |
 | API testing | Postman |
 
-Authentication, JWT, MySQL persistence, saving and sharing are part of the planned stack and are
-**not implemented yet**. The current backend is stateless and has no database.
+Authentication and JWT are **implemented** (Day 29) with Spring Security and jjwt. Accounts are
+held in memory for now: MySQL persistence, saving and sharing are still planned and **not
+implemented yet**. The backend has no database and keeps no server-side execution history.
 
 ## Repository Structure
 
@@ -108,12 +117,17 @@ has neither an installed runtime nor an adapter, so it also reports `501` and st
 Installation steps for the missing toolchains are in
 [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md#11-installing-a-missing-toolchain).
 
-```bash
+Authentication requires a JWT signing secret with no default. Set an environment variable of at
+least 32 bytes before starting the backend; the application refuses to start without it:
+
+```powershell
+$env:POLYGLOTMESH_JWT_SECRET = "replace-with-at-least-32-random-bytes"  # e.g. output of: openssl rand -base64 48
 cd backend
 mvn spring-boot:run      # http://localhost:8080
 ```
 
-`mvn clean verify` runs the full test suite and builds the executable jar. See
+The automated backend tests supply a test-only key through Maven Surefire, so `mvn test` needs no
+environment setup. `mvn clean verify` runs the full test suite and builds the executable jar. See
 [`backend/README.md`](backend/README.md) for the endpoints, configuration,
 supported languages and known limitations.
 
@@ -127,9 +141,11 @@ npm install
 npm run dev      # http://localhost:5173
 ```
 
-Start the backend first: the workspace Run button calls `http://localhost:8080/api/execute`
-(override with `VITE_API_BASE_URL`). Run `npm test` in `frontend/` for the Vitest suite. See
-[`frontend/README.md`](frontend/README.md) for all frontend scripts and the `src/` layout.
+Start the backend first: register or sign in at `/register` or `/login`, then open `/workspace`.
+The workspace Run button calls `http://localhost:8080/api/execute` with the session cookie
+(override the base URL with `VITE_API_BASE_URL`). Run `npm test` in `frontend/` for the Vitest
+suite, including the authentication tests. See [`frontend/README.md`](frontend/README.md) for all
+frontend scripts and the `src/` layout.
 
 The verified local development environment (tool versions, known PATH issues, and how to re-check
 everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md).
@@ -172,14 +188,23 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 26 | Rust, Go and R execution: per-language toolchain discovery and verification, compiled Rust/Go plus interpreted R, shared native timeouts and limits, honest availability and skip-aware tests |
 | 27 | Toolchain verification: live availability audit for GCC/G++, Ruby, Rust, Go and R; real-execution matrix for every available language; host-independent availability-contract test; installation instructions and Day 27 report |
 | 28 | Full-system testing and stabilization: 55/55 live execution checks, request-contract and security probes, browser Run-gating verification, full regression suites, security model and Day 28 report |
+| 29 | Essential authentication and security hardening: Spring Security + JWT, register/login/logout/me, BCrypt hashing, HttpOnly cookie sessions, protected execution API, frontend auth pages and route guard, process-tree cleanup hardening and Day 29 report |
 
 Week 4 is complete. Java, Python, JavaScript, C and C++ execute from both the REST API and the
 workspace on the current host; Rust, Go and R execute on hosts where their toolchains are
 installed. Ruby remains editor-only and every unavailable language returns an honest `501`.
 Day 28 confirms the full system against the live API, documents the isolation limits in
 [`docs/SECURITY.md`](docs/SECURITY.md), and records the results in
-[`docs/DAY28_FINAL_VERIFICATION.md`](docs/DAY28_FINAL_VERIFICATION.md). Further weekly plans are
-added as the project progresses.
+[`docs/DAY28_FINAL_VERIFICATION.md`](docs/DAY28_FINAL_VERIFICATION.md).
+
+Day 29 adds account authentication and hardens the execution boundary: `/api/execute` now requires
+a valid JWT, the frontend gates `/workspace` behind sign-in, and timeouts attempt to terminate the
+child process tree rather than only the direct child. Accounts are in memory for v1.0 and the
+signing key must be provided through `POLYGLOTMESH_JWT_SECRET`. The design, verification results,
+residual risks and pre-exposure recommendations are recorded in
+[`docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md`](docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md)
+and [`docs/SECURITY.md`](docs/SECURITY.md). Further weekly plans are added as the project
+progresses.
 
 ## License
 

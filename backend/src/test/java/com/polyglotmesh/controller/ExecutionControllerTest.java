@@ -15,6 +15,8 @@ import com.polyglotmesh.service.ExecutionService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityFilterAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -29,8 +31,17 @@ import org.springframework.test.web.servlet.MockMvc;
  * <p>The request-size guard is given a small limit here so the 413 path can be
  * tested without building a 1 MiB payload. A 10,001-character stdin value still
  * fits below that limit, so it reaches field validation and yields 400.</p>
+ *
+ * <p>Only the Spring Security auto-configuration is excluded so the web slice
+ * keeps the request-id, size-limit and security-header filters. API
+ * authorization itself is covered end-to-end by {@code AuthIntegrationTest}.</p>
  */
-@WebMvcTest(ExecutionController.class)
+@WebMvcTest(
+        controllers = ExecutionController.class,
+        excludeAutoConfiguration = {
+                SecurityAutoConfiguration.class,
+                SecurityFilterAutoConfiguration.class
+        })
 @Import({
     ExecutionService.class,
     ExecutionTelemetry.class,

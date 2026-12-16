@@ -33,6 +33,10 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedOrigins(allowedOrigins.toArray(String[]::new))
                 .allowedMethods("GET", "POST", "OPTIONS")
                 .allowedHeaders("Content-Type", "Authorization")
+                // The browser authenticates with an HttpOnly cookie, so the
+                // client must be allowed to send credentials. This is only safe
+                // because allowedOrigins lists exact origins, never "*".
+                .allowCredentials(true)
                 // Lets the browser read the correlation id the backend assigns.
                 .exposedHeaders("X-Request-Id")
                 .maxAge(3600);

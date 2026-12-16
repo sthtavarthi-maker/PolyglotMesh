@@ -6,6 +6,7 @@ import { HistoryPanel } from '../components/workspace/HistoryPanel'
 import { InputPanel } from '../components/workspace/InputPanel'
 import { OutputPanel } from '../components/workspace/OutputPanel'
 import { WorkspaceToolbar } from '../components/workspace/WorkspaceToolbar'
+import { useAuth } from '../context/authContext'
 import {
   DEFAULT_LANGUAGE_ID,
   LANGUAGES,
@@ -54,6 +55,7 @@ type LanguageSupport =
 
 export function WorkspacePage() {
   useDocumentTitle('Workspace')
+  const { expireSession } = useAuth()
 
   const [languageId, setLanguageId] = useState<LanguageId>(DEFAULT_LANGUAGE_ID)
   const [theme, setTheme] = useState<EditorTheme>('dark')
@@ -189,6 +191,13 @@ export function WorkspacePage() {
       }
     } catch (error) {
       if (requestId !== requestIdRef.current) {
+        return
+      }
+
+      if (error instanceof ExecutionApiError && error.status === 401) {
+        // The cookie expired or was rejected: clear the client session and let
+        // RequireAuth send the user to sign in with an expiry notice.
+        expireSession()
         return
       }
 

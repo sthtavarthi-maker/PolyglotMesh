@@ -1,15 +1,16 @@
 # Security Model and Limitations
 
-Date: 14 December 2026
-Status: verified for Day 28 against the running backend on Windows 11.
-Applies to: `POST /api/execute`, the GraalVM sandboxes, the Java child JVM and the
-native execution sandbox.
+Date: 16 December 2026
+Status: updated for Day 29 (authentication and hardening); execution model verified for
+Day 28 against the running backend on Windows 11.
+Applies to: `POST /api/execute`, the authentication endpoints, the GraalVM sandboxes,
+the Java child JVM and the native execution sandbox.
 
 ## 1. Summary
 
-PolyglotMesh is an online compiler. It accepts source code and standard input from
-any client that can reach the API and runs that code on the backend host. The code
-is untrusted.
+PolyglotMesh is an online compiler. Since Day 29 the execution endpoint requires an
+authenticated account, but any registered account can submit source code and standard
+input that runs on the backend host. The code is untrusted.
 
 The application has **two different levels of isolation**:
 
@@ -31,7 +32,12 @@ boundary.
 
 | Control | Behaviour |
 |---|---|
-| Request body size | `RequestSizeLimitFilter` reads at most `max-request-bytes + 1` (default 1 MiB) and returns `413` before Jackson parses the body. |
+| Authentication | `POST /api/execute` and `GET /api/auth/me` require a valid JWT (HttpOnly session cookie or `Authorization: Bearer`). Registration, login, logout, health, language discovery and API docs stay public. Missing/invalid/expired tokens return `401` with the uniform `ApiError` body; invalid tokens do not affect public endpoints. |
+| Authorization | The JWT filter accepts a token only when its HS256 signature, `iss=polyglotmesh` and expiry verify **and** the account named by `sub` still exists in `UserStore` with the matching `uid` claim. There are no roles beyond `ROLE_USER`; a `403` JSON handler is ready for future role rules. |
+| Passwords | BCrypt cost 10 hashes only; plaintext is never stored or logged. Unknown emails still run a dummy BCrypt comparison and wrong-password/unknown-email responses are identical (`401 Invalid email or password.`). Passwords must be 8–72 characters with a letter and a digit; >72 UTF-8 bytes are rejected rather than truncated. |
+| Signing key | `POLYGLOTMESH_JWT_SECRET` is mandatory and must be at least 32 bytes; startup fails otherwise. There is no fallback or committed production key (the test-only key lives in Maven Surefire configuration). |
+| Session cookie | `polyglotmesh_token` is `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=3600` and `Secure` when the request is HTTPS. CORS allows credentials only for the configured exact origins. CSRF is disabled in favour of stateless `SameSite=Lax` (see residual risks). |
+| Request body size | `RequestSizeLimitFilter` reads at most `max-request-bytes + 1` (default 1 MiB) and returns `413` before Jackson parses the body for `POST /api/execute` and the auth POST endpoints. The early `413` echoes CORS headers, including `Access-Control-Allow-Credentials`, only for allowed origins. |
 | JSON contract | Unknown fields, malformed JSON and a missing content type are rejected with `400`/`415`. Only `language`, `code` and `input` are accepted. |
 | Field limits | `language` up to 32 characters, `code` up to 100,000, `input` up to 10,000. Blank `language`/`code` is rejected. |
 | Language validation | Unknown ids return `400`; a registered language without a working runtime returns `501` and never a fabricated result. |
@@ -91,7 +97,10 @@ Live checks:
 | `new FileInputStream("C:/Windows/win.ini")` | **readable** |
 
 The child can also write files, open sockets and start its own child processes.
-Killing the child JVM does **not** guarantee that processes it spawned are killed.
+On timeout and shutdown, `ProcessTree.destroyForcibly` snapshots the child's known
+descendants before killing the parent and then sweeps survivors. This is best-effort:
+a descendant that detaches or is re-parented during the snapshot can still escape,
+and the tree is still not an OS boundary.
 
 ### Native execution (C, C++, Rust, Go, R)
 
@@ -99,8 +108,8 @@ Each request gets a private temporary directory. Compilation uses the verified
 toolchain with a cleared environment, `TEMP`/`TMP`/`HOME` pointed at the private
 directory, the compiler directory first on `PATH` (needed for MinGW `cc1.exe`
 DLLs), and a 20 s compile budget. The resulting program runs with a 10 s budget,
-captured stdout/stderr and a cleared environment. Timeouts call
-`destroyForcibly()`.
+captured stdout/stderr and a cleared environment. Timeouts terminate the process
+tree via `ProcessTree.destroyForcibly` (best-effort snapshot and sweep, as above).
 
 Live checks:
 
@@ -110,8 +119,8 @@ Live checks:
 | C `fopen("C:\\Windows\\win.ini")` | **readable** |
 
 Native programs can read and write any file the backend account can access, open
-network connections and start processes. Memory use is not capped, and killing the
-direct child does not necessarily kill its descendants. Compilation itself runs
+network connections and start processes. Memory use is not capped, and process-tree
+termination is best-effort rather than guaranteed. Compilation itself runs
 as the backend user, so a hostile or compromised toolchain on `PATH` is outside the
 trust boundary.
 
@@ -125,8 +134,10 @@ trust boundary.
   directories and no compiler/child processes left behind.
 - Execution telemetry records language, status and duration. Source code,
   standard input, stdout and stderr are not written to the application log.
+- JWTs and passwords are never logged; invalid tokens produce only a debug-level
+  message without the token value. Accounts are held in memory only.
 - There is no server-side storage of snippets or results; the execution history
-  lives only in the browser's local storage.
+  lives only in the browser's local storage and is not isolated per account.
 
 ## 3. Live verification results
 
@@ -141,22 +152,53 @@ trust boundary.
 | Temporary directories | None left behind |
 | Stray processes | None (only the backend JVM while it was running) |
 
+### Day 29 authentication live checks
+
+Run on 16 December 2026 against the packaged jar with a temporary signing secret
+via `curl.exe`; **25/25 functional checks passed** plus log-hygiene checks.
+
+| Check | Result |
+|---|---|
+| `POST /api/execute` without authentication | `401 Authentication required.` |
+| `POST /api/auth/register` from the allowed Vite origin | `201`; `Set-Cookie` contains `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=3600`; exact origin + `Access-Control-Allow-Credentials: true`; no password/hash fields in body |
+| Duplicate registration | `409 An account with this email already exists.` |
+| Invalid email / weak password | `400` |
+| Wrong password / unknown email | identical generic `401 Invalid email or password.` |
+| Login with whitespace/uppercase email | `200`, normalised email in response |
+| `GET /api/auth/me` with cookie / without auth | `200` / `401` |
+| `POST /api/execute` with cookie / with Bearer | `200` with expected output |
+| Tampered Bearer token | `401` |
+| CORS preflight | `200` with allowed origin/methods and credentials |
+| Oversized execute / register bodies (1.1 MB) | `413`; execute response keeps credentials CORS headers |
+| `POST /api/auth/logout` | `204` with `HttpOnly`, `Max-Age=0`; cleared browser cookie then gets `401` on `/api/auth/me` |
+| Public languages / unknown API path | `200` / `404` |
+| Application logs | Startup succeeded; signing secret, password, full token and token signature absent; no generated default security password |
+| Startup without `POLYGLOTMESH_JWT_SECRET` | exits with code 1: `polyglotmesh.jwt.secret is missing or too short...` |
+
+No `java` process or listener on port 8080 remained after the run.
+
 ## 4. Residual risks
 
 1. **No OS/container boundary.** A determined native or child-JVM program can
    read files, exfiltrate data over the network, mine cryptocurrency or spawn
    processes as the backend user. The host account is the effective boundary.
-2. **Process-tree termination.** Only the direct child is forcibly killed. A guest
-   that spawns grandchildren may leave them running.
+2. **Process-tree termination is best-effort.** `ProcessTree` snapshots and kills
+   known descendants, but a guest that detaches a child, races the snapshot or
+   is re-parented can still leave processes running. Job Objects / cgroups remain
+   the authoritative fix.
 3. **No memory/CPU quota for native code.** A native program can allocate memory
    until the host or container limit is reached; only wall-clock time is bounded.
    GraalVM work also runs in the backend JVM; a memory-hungry guest affects the
    whole process.
 4. **Cold-start resource spike.** The first GraalPy context can take tens of
    seconds and is not charged to the program budget.
-5. **No authentication.** Anyone who can reach the endpoint can run code, subject
-   only to the in-memory quota. The client key is the remote address; forwarded
-   headers are deliberately not trusted.
+5. **Stateless auth, in-memory accounts.** Accounts live in a process-local map:
+   they disappear on restart and are not shared across instances. There is no
+   refresh token, revocation list or password-reset flow; logout clears the cookie
+   but a copied token stays valid until it expires (default 1 h). Registration
+   returns `409` for an existing email, which reveals account existence, and login
+   has no dedicated brute-force throttle. The execution quota is still keyed by
+   remote address rather than account identity; forwarded headers are not trusted.
 6. **In-memory admission control.** Quotas reset on restart and are not shared
    between instances.
 7. **Toolchain trust.** The locator verifies that a configured toolchain can
@@ -168,39 +210,56 @@ trust boundary.
    engine implementation.
 9. **Swagger UI and actuator metrics are exposed** on the development
    configuration. A public deployment should restrict or disable them at the edge.
+10. **Cookie and CSRF assumptions.** CSRF protection is disabled because the API is
+    stateless and the cookie is `SameSite=Lax`; accepting cookies cross-site would
+    require CSRF tokens. `Secure` is set only when the request itself is HTTPS, so
+    a TLS-terminating proxy must be configured carefully. No `Secure` flag is
+    forced over plain HTTP (needed for localhost development).
 
 ## 5. Recommendations before public exposure
 
 1. Run executions inside a disposable container, VM, gVisor or similar boundary
    with a read-only filesystem, no network, a non-root user, seccomp/AppArmor and
    cgroup limits for CPU, memory and process count.
-2. Add authentication and per-user quotas; do not trust `remoteAddr` behind a
-   proxy without a verified forwarding policy.
-3. Kill process trees, not just the direct child (Windows Job Objects, Linux
-   cgroups/PID namespaces).
+2. Move accounts to a durable store, add per-account execution quotas, login
+   throttling, token revocation/rotation and password-reset/verification flows;
+   do not trust `remoteAddr` behind a proxy without a verified forwarding policy.
+3. Kill process trees authoritatively (Windows Job Objects, Linux cgroups/PID
+   namespaces) rather than relying on the best-effort `ProcessTree` sweep.
 4. Keep the execution account unprivileged and never mount credentials or the
    repository into its filesystem.
 5. Warm GraalPy at startup or run it in a worker with a memory ceiling.
 6. Disable or protect Swagger UI and actuator endpoints in production.
 7. Treat the application-level limits as defence in depth, not as the primary
    isolation mechanism.
+8. Set `POLYGLOTMESH_JWT_SECRET` from a secret manager (at least 32 random bytes,
+   never committed), rotate it to invalidate tokens, and keep it per deployment.
 
 ## 6. How to reproduce the security checks
 
 ```powershell
-# Start the backend
+# Start the backend with a signing secret (at least 32 bytes; use a real random value)
+$env:POLYGLOTMESH_JWT_SECRET = "replace-with-at-least-32-random-bytes"
 cd E:\PolyglotMesh\workspace\backend
 & 'E:\Program Files\Java\bin\java.exe' -jar target\polyglotmesh-backend-0.0.1-SNAPSHOT.jar
 
-# Python environment and file access
+# Register or log in; non-browser clients can send the returned token as a Bearer header
+$session = Invoke-RestMethod 'http://localhost:8080/api/auth/login' -Method Post `
+  -ContentType 'application/json' `
+  -Body (@{ email='ada@example.com'; password='Correct-Horse-9' } | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($session.token)" }
+
+# Python environment and file access (authenticated)
 $body = @{ language='python'; code='import os`nprint(len(os.environ))`ntry:`n    open("C:/Windows/win.ini")`n    print("readable")`nexcept Exception as e:`n    print(type(e).__name__)'; input='' } | ConvertTo-Json
-Invoke-RestMethod 'http://localhost:8080/api/execute' -Method Post -ContentType 'application/json' -Body $body
+Invoke-RestMethod 'http://localhost:8080/api/execute' -Method Post -ContentType 'application/json' -Headers $headers -Body $body
 
 # Rate limit and concurrency are covered by execution tests and manual probes
 ```
 
 The authoritative automated coverage lives in
-`backend/src/test/java/com/polyglotmesh/security/RequestSizeLimitFilterTest.java`,
-`ExecutionGateTest`, the sandbox tests and the integration suites. See
-[`DAY28_FINAL_VERIFICATION.md`](DAY28_FINAL_VERIFICATION.md) for the full Day 28
-results.
+`backend/src/test/java/com/polyglotmesh/security/AuthIntegrationTest.java`,
+`JwtServiceTest`, `AuthServiceTest`, `RequestSizeLimitFilterTest`, `ExecutionGateTest`,
+the sandbox tests and the integration suites. See
+[`DAY28_FINAL_VERIFICATION.md`](DAY28_FINAL_VERIFICATION.md) for the Day 28 execution
+results and [`DAY_29_SECURITY_AUTHENTICATION_REPORT.md`](DAY_29_SECURITY_AUTHENTICATION_REPORT.md)
+for the Day 29 authentication changes and verification.

@@ -23,6 +23,8 @@
         <graalvm.version>23.1.12</graalvm.version>
         <!-- springdoc 2.8.x is built against Spring Boot 3.5.x; 3.x targets Boot 4. -->
         <springdoc.version>2.8.17</springdoc.version>
+        <!-- JWT implementation; 0.12.x is the current API for HMAC-signed tokens. -->
+        <jjwt.version>0.12.6</jjwt.version>
     </properties>
 
     <dependencies>
@@ -37,6 +39,32 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- Authentication and authorization for the execution API. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
+        <!-- JWT creation and verification. api is compile-time; impl and jackson
+             are runtime providers. -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
         </dependency>
 
         <!-- OpenAPI 3 document at /v3/api-docs and Swagger UI at /swagger-ui.html.
@@ -76,6 +104,11 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -92,6 +125,19 @@
                         </goals>
                     </execution>
                 </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- Test-only signing key. Production reads the key from the
+                         POLYGLOTMESH_JWT_SECRET environment variable and refuses
+                         to start when it is missing or too short. This value is
+                         never used by the packaged application. -->
+                    <systemPropertyVariables>
+                        <polyglotmesh.jwt.secret>day29-test-only-signing-key-not-for-production-0123456789abcdef</polyglotmesh.jwt.secret>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
         </plugins>
     </build>
