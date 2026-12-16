@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
@@ -38,8 +39,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * backend buffer it before receiving a 400. This filter reads at most
  * {@code maxRequestBytes + 1} bytes, returns 413 as soon as the limit is
  * crossed, and forwards an in-memory copy to Spring MVC. It guards the JSON
- * POST endpoints: code execution and the authentication endpoints. Other
- * requests are not buffered.</p>
+ * POST/PUT endpoints: code execution, the authentication endpoints and saved
+ * program creation, updates and duplication. Other requests are not buffered.</p>
  *
  * <p>The limit is intentionally larger than the source and stdin field limits:
  * JSON escaping can expand a valid 100,000-character program. It is a guard
@@ -54,6 +55,10 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
             "/api/auth/register",
             "/api/auth/login",
             "/api/auth/logout");
+
+    private static final Pattern PROGRAM_ITEM = Pattern.compile("^/api/programs/[^/]+$");
+    private static final Pattern PROGRAM_DUPLICATE =
+            Pattern.compile("^/api/programs/[^/]+/duplicate$");
 
     private final ObjectMapper objectMapper;
     private final int maxRequestBytes;
@@ -73,10 +78,17 @@ public class RequestSizeLimitFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        if (!"POST".equalsIgnoreCase(request.getMethod())) {
-            return true;
+        String method = request.getMethod();
+        String path = normalisedPath(request);
+        if ("POST".equalsIgnoreCase(method)) {
+            return !(LIMITED_PATHS.contains(path)
+                    || "/api/programs".equals(path)
+                    || PROGRAM_DUPLICATE.matcher(path).matches());
         }
-        return !LIMITED_PATHS.contains(normalisedPath(request));
+        if ("PUT".equalsIgnoreCase(method)) {
+            return !PROGRAM_ITEM.matcher(path).matches();
+        }
+        return true;
     }
 
     /**

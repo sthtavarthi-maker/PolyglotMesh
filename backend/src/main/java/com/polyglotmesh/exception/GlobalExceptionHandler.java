@@ -52,6 +52,12 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, exception.getMessage(), request);
     }
 
+    @ExceptionHandler(ProgramNotFoundException.class)
+    public ResponseEntity<ApiError> handleProgramNotFound(
+            ProgramNotFoundException exception, HttpServletRequest request) {
+        return error(HttpStatus.NOT_FOUND, exception.getMessage(), request);
+    }
+
     @ExceptionHandler(ExecutionUnavailableException.class)
     public ResponseEntity<ApiError> handleExecutionUnavailable(
             ExecutionUnavailableException exception, HttpServletRequest request) {

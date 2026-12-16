@@ -35,12 +35,15 @@ public class OpenApiConfig {
                         `status` field. Request-level problems use the uniform ApiError body
                         instead.
 
-                        Authentication is required for POST /api/execute and GET /api/auth/me.
-                        Browser clients receive a short-lived JWT in an HttpOnly, SameSite=Lax
-                        cookie from /api/auth/register or /api/auth/login. Non-browser clients
-                        can send the token returned by those endpoints as
-                        `Authorization: Bearer <token>`. Registration and login are public;
-                        health, language discovery and the API documentation are public too.
+                        Authentication is required for POST /api/execute and GET /api/auth/me,
+                        and for every program-management endpoint under /api/programs. Saved
+                        programs belong only to the authenticated account; each caller sees
+                        only its own programs, newest first. Browser clients receive a
+                        short-lived JWT in an HttpOnly, SameSite=Lax cookie from
+                        /api/auth/register or /api/auth/login. Non-browser clients can send the
+                        token returned by those endpoints as `Authorization: Bearer <token>`.
+                        Registration and login are public; health, language discovery and the
+                        API documentation are public too.
                         """))
                 .components(new Components().addSecuritySchemes(
                         "bearerAuth",

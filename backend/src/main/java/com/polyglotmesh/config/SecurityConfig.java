@@ -46,7 +46,9 @@ public class SecurityConfig {
 
     private static final String[] PROTECTED_API_PATHS = {
         "/api/execute",
-        "/api/auth/me"
+        "/api/auth/me",
+        "/api/programs",
+        "/api/programs/**"
     };
 
     private final RestAuthenticationEntryPoint authenticationEntryPoint;

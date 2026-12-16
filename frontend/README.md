@@ -124,10 +124,10 @@ Day 29 adds browser authentication backed by the Spring Security JWT API in the 
   `loading`, `authenticated` or `anonymous` state. Login/register update it on success; sign-out
   calls the logout endpoint and clears it, showing an error and keeping the session if logout
   fails.
-- **Expired or rejected tokens.** When `POST /api/execute` returns `401`, `WorkspacePage` calls
-  `expireSession()`, `RequireAuth` redirects to `/login`, and the sign-in page shows
-  "Your session expired. Sign in again to continue." The output panel also has a `401`/`403`
-  hint for request failures. After signing in again the user returns to `/workspace`.
+- **Expired or rejected tokens.** When `POST /api/execute` or a saved-program request returns
+  `401`, `WorkspacePage` calls `expireSession()`, `RequireAuth` redirects to `/login`, and the
+  sign-in page shows "Your session expired. Sign in again to continue." The output panel also has
+  a `401`/`403` hint for request failures. After signing in again the user returns to `/workspace`.
 - **Safe redirects.** `lib/authRedirect.ts` accepts only internal paths for the post-login
   destination (rejecting protocol-relative URLs such as `//evil.example`).
 - **Tests.** `lib/authValidation.test.ts`, `lib/authRedirect.test.ts`,
@@ -164,10 +164,13 @@ colour combination used for text meets WCAG AA (4.5:1), verified with Lighthouse
 
 | Component | Role |
 |---|---|
-| `WorkspaceToolbar` | Compiler navigation bar: language, theme, Save / Share / Run |
+| `WorkspaceToolbar` | Compiler navigation bar: language, theme, Save / Save Changes / Share (disabled) / Run |
 | `LanguageSelect` / `ThemeSelect` | Native selects, styled to match the tokens |
 | `EditorPane` | Editor panel: file name, Monaco surface, line count |
 | `CodeEditor` | Monaco wrapper (loaded lazily, see below) |
+| `SavedProgramsPanel` | Account's saved programs with Open / Edit / Delete / Duplicate, loading/error/empty states |
+| `SaveProgramDialog` | Modal for saving a new program or editing a saved program's title/description |
+| `DeleteProgramDialog` | Confirmation dialog naming the program before deletion |
 | `InputPanel` | Program input (stdin), sent with each Run |
 | `OutputPanel` | Run state, status badge, stdout, stderr, diagnostics and timing |
 | `HistoryPanel` | Recent completed runs with Open, Run again and Clear actions |
@@ -212,8 +215,11 @@ Behaviour implemented today:
   is stored with its language, code, stdin, status, output, stderr, diagnostic and timing. The
   History panel shows the newest first and can reopen a run in the editor, load and execute it
   again, or clear the list. See [Execution history](#execution-history).
-- **Save and Share remain disabled.** They are rendered with neutral styling and a note rather
-  than pretending to work.
+- **Saved programs are managed in the workspace (Day 30).** Save opens a modal for the current
+  editor content and selected language; Save Changes updates the open saved program in place;
+  the Saved Programs panel supports Open, metadata Edit, Delete with confirmation and Duplicate.
+  None of these actions executes code or reloads the page. Share remains disabled with its own
+  note; see [Program management](#program-management).
 - **Run stays disabled for languages the backend reports unavailable**, including Ruby and any
   native language whose toolchain is missing (C, C++, Rust, Go or R). The note names the language
   and says Run stays disabled rather than implying it is broken.
@@ -237,10 +243,64 @@ error and timeout) with `success: false`, so those render as a normal result. On
 failures throw `ExecutionApiError`; `status === 0` means the backend was unreachable or the
 request timed out.
 
+### Program management
+
+Day 30 adds account-scoped saved programs backed by the authenticated `/api/programs` endpoints and
+a file-backed H2 database on the backend. Accounts themselves remain in the backend's in-memory
+store for now.
+
+- **API service.** `src/services/programApi.ts` exports `listPrograms`, `getProgram`,
+  `createProgram`, `updateProgram`, `deleteProgram`, `duplicateProgram` and `ProgramApiError`.
+  It uses the shared `API_BASE_URL`, `credentials: 'include'` (session cookie only; no tokens or
+  program data in web storage), a 15-second timeout and response-shape validation. Backend
+  `ApiError` messages are shown for `400`, `401`, `403`, `404`, `413`, `500` and other statuses,
+  with readable fallbacks for non-ApiError bodies, unreadable payloads, timeouts and unreachable
+  backends (`status: 0`). Request/response types live in `src/types/program.ts`.
+- **Save and Save Changes.** Toolbar Save is enabled and opens `SaveProgramDialog` with title
+  (required, max 120), optional description (max 1,000), the selected language and a current
+  editor line/character summary. Submitting calls `POST /api/programs`, marks the created program
+  as active ("In editor"), adds it to the top of the list and shows a success notification. While
+  a saved program is active the button becomes **Save Changes**, which calls
+  `PUT /api/programs/{id}` with the current title, description, language and editor content,
+  updates the same record/refreshes `updatedAt` without creating a duplicate and reports
+  failures/loading inline or in a notification. Blank code is rejected before saving. Cancel,
+  Escape and overlay click close the dialog without touching editor content.
+- **Saved Programs panel.** Lists the account's programs newest-first with title, language,
+  last-updated date, short description (clamped to two lines, or "No description") and Open /
+  Edit / Delete / Duplicate buttons. It shows a loading spinner/message while fetching, a
+  "Try again" error state on failure and the exact empty state `You haven't saved any programs
+  yet. Start coding and save your first program.`. An "In editor" badge marks the active program.
+- **Open.** Loads the program's language and source code into the editor/Monaco selection,
+  replaces that language's draft, clears stale execution state, marks it active and shows a
+  notification. It never calls `/api/execute` and preserves drafts in other languages. Changing
+  language or opening/rerunning browser history clears the active program so Save Changes cannot
+  overwrite a saved program with a different draft.
+- **Edit details.** Opens the same dialog in edit mode prefilled with the stored title and
+  description. Saving calls `PUT` without loading the program or changing editor content/active
+  selection; when the edited program is active, the current editor content is saved with it.
+- **Delete.** Opens `DeleteProgramDialog` naming the program (`Delete "<title>"? This action
+  cannot be undone.`). Cancel does nothing; confirming calls `DELETE`, clears the active selection
+  if needed, reloads the list from the server, preserves editor content and reports success or a
+  failure (including a refresh failure).
+- **Duplicate.** Calls `POST /api/programs/{id}/duplicate`, adds the independent copy (title
+  suffixed ` (copy)`) to the list and notifies the user, leaving the editor and language
+  unchanged.
+- **Expired session.** A `401` from list, save, Save Changes, delete, delete-refresh or duplicate
+  calls `expireSession()`, redirects to `/login` with the expiry notice and closes any open save
+  dialog.
+- **Tests.** `src/services/programApi.test.ts` (17 tests) covers requests, cookie credentials,
+  id encoding, status/fallback errors, malformed responses and network failure;
+  `src/pages/WorkspacePrograms.test.tsx` (18 jsdom integration tests) covers listing, empty,
+  loading/retry, save without execution, validation, cancel/editor preservation, open/drafts,
+  Save Changes, metadata edit, delete confirmation/refresh, duplicate and API/auth failures with a
+  stateful fake backend and mocked editor. Monaco itself is unchanged and covered by the existing
+  build/tests; no real-browser E2E run was added for Day 30.
+
 ### Execution history
 
-Execution history is still browser-local, not an account feature: the backend has no database or
-server-side history to query. The workspace keeps a small, clearly scoped history in this browser:
+Execution history is still browser-local, not an account feature: the backend stores saved
+programs (Day 30) but has no server-side execution history to query. The workspace keeps a small,
+clearly scoped history in this browser:
 
 - Storage key `polyglotmesh:execution-history:v1`, newest entry first, capped at **20 runs**.
 - Only completed program-level results are saved. Request-level failures (network errors,
@@ -287,12 +347,20 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
 
 ## Status
 
+Day 30 adds account-scoped saved-program management to the workspace: Save opens a modal for the
+current editor content and language, Save Changes updates the active program without duplicating
+it, and the Saved Programs panel supports Open (loads into Monaco/language selection without
+executing), metadata Edit, Delete with a naming confirmation and server refresh, and Duplicate,
+with loading, exact empty state, notifications and API/`401` error handling. The test suite now
+has 91 tests across 8 files (new `programApi.test.ts` and `WorkspacePrograms.test.tsx` join the
+existing auth/history/language suites); `npm run lint` and `npm run build` pass. Accounts remain
+in the backend's in-memory store, so saved programs persist in H2 but are not reachable by a new
+registration after a backend restart. Share is still not implemented.
+
 Day 29 adds authentication: `/login` and `/register` pages, a route guard on `/workspace`, header
 account controls with sign-out, session restore from the HttpOnly cookie, expired-session
 redirect with a clear notice, and validation/error states. No credential or token is stored in
-web storage. The test suite now has 56 tests across 6 files (auth validation, redirects, auth API
-and page/session tests added to the existing history and language API tests); `npm run lint` and
-`npm run build` pass.
+web storage.
 
 Week 4 complete, Day 28 — the compiler workspace runs on Monaco with nine language modes, per-language
 starter programs, file extensions, tab sizes and independent drafts, plus dark / light editor
@@ -314,6 +382,8 @@ request-level hints for `400`, `401`, `403`, `405`, `413`, `415`, `429`, `500` a
 reviewed alongside the live backend contract. The first Python run after a cold backend start can be slow because
 GraalPy initialises on demand; warm runs are fast.
 
-Save and Share are not implemented. Execution requires the backend at
-`http://localhost:8080` (or the configured `VITE_API_BASE_URL`) running with
-`POLYGLOTMESH_JWT_SECRET` set, and signing in or registering before opening `/workspace`.
+Saving programs is implemented (Day 30); Share is still not implemented. Execution and all
+program-management requests require the backend at `http://localhost:8080` (or the configured
+`VITE_API_BASE_URL`) running with `POLYGLOTMESH_JWT_SECRET` set and an available H2 database
+(created automatically under `backend/data` unless overridden), and signing in or registering
+before opening `/workspace`.

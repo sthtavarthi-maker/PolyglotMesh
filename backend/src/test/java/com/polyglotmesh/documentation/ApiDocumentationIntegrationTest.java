@@ -103,8 +103,46 @@ class ApiDocumentationIntegrationTest extends AuthenticatedApiTestSupport {
                         "/api/auth/register",
                         "/api/auth/login",
                         "/api/auth/logout",
-                        "/api/auth/me");
+                        "/api/auth/me",
+                        "/api/programs",
+                        "/api/programs/{id}",
+                        "/api/programs/{id}/duplicate");
         assertThat(paths).noneMatch(path -> path.startsWith("/actuator"));
+    }
+
+    @Test
+    void openApiDocumentDescribesProgramManagementEndpoints() {
+        JsonNode paths = openApiDocument().path("paths");
+
+        JsonNode programs = paths.path("/api/programs");
+        JsonNode create = programs.path("post");
+        JsonNode list = programs.path("get");
+        assertThat(create.path("security").toString()).contains("bearerAuth");
+        assertThat(list.path("security").toString()).contains("bearerAuth");
+        assertThat(create.path("responses").has("201")).isTrue();
+        assertThat(create.path("responses").has("401")).isTrue();
+        assertThat(create.path("responses").path("400").path("content").path("application/json")
+                .path("schema").path("$ref").asText()).isEqualTo("#/components/schemas/ApiError");
+
+        JsonNode item = paths.path("/api/programs/{id}");
+        assertThat(item.path("get").path("security").toString()).contains("bearerAuth");
+        assertThat(item.path("put").path("security").toString()).contains("bearerAuth");
+        assertThat(item.path("delete").path("security").toString()).contains("bearerAuth");
+        assertThat(item.path("get").path("responses").has("404")).isTrue();
+        assertThat(item.path("delete").path("responses").has("204")).isTrue();
+
+        JsonNode duplicate = paths.path("/api/programs/{id}/duplicate").path("post");
+        assertThat(duplicate.path("security").toString()).contains("bearerAuth");
+        assertThat(duplicate.path("responses").has("201")).isTrue();
+
+        JsonNode schemas = openApiDocument().path("components").path("schemas");
+        assertThat(fieldNames(schemas.path("ProgramResponse").path("properties")))
+                .containsExactlyInAnyOrder(
+                        "id", "title", "description", "sourceCode",
+                        "language", "owner", "createdAt", "updatedAt");
+        assertThat(fieldNames(schemas.path("ProgramRequest").path("properties")))
+                .containsExactlyInAnyOrder(
+                        "title", "description", "language", "sourceCode");
     }
 
     @Test

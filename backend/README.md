@@ -45,10 +45,23 @@ with stateless JWTs (HS256, jjwt 0.12.6) issued by `POST /api/auth/register` and
 `SameSite=Lax` cookie for browsers and also accepted as `Authorization: Bearer` for non-browser
 clients. `POST /api/execute` and `GET /api/auth/me` require a valid token; health, language
 discovery, auth entry points and API documentation stay public. Accounts live in an in-memory
-store (no database migration was added). The signing key has no default and must be supplied via
+store (Day 29 added no database; Day 30 adds durable program storage below). The signing key has
+no default and must be supplied via
 `POLYGLOTMESH_JWT_SECRET`. The timeout cleanup path now terminates the captured process tree on a
 best-effort basis instead of only the direct child. The full results are in
 [`docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md`](../docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md).
+
+Day 30 adds account-scoped saved-program management. `POST /api/programs`,
+`GET /api/programs`, `GET /api/programs/{id}`, `PUT /api/programs/{id}`,
+`DELETE /api/programs/{id}` and `POST /api/programs/{id}/duplicate` require a valid JWT and
+operate only on programs owned by the authenticated account (foreign, missing and malformed ids
+all return `404 Program not found.`). Programs are validated (title 120, description 1,000,
+language id, source code 100,000 characters) and persisted through Spring JDBC with parameterized
+statements in a file-backed embedded H2 database (`schema.sql` creates the table and owner index
+idempotently). Tests use a separate in-memory H2 database. Accounts remain in the Day 29 in-memory
+store, so programs keyed by account UUID are not reachable after a restart once accounts are
+re-registered. The full results and limitations are in
+[`docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md`](../docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md).
 
 ## Stack
 
@@ -57,9 +70,10 @@ best-effort basis instead of only the direct child. The full results are in
 | Java | 21.0.12 |
 | Spring Boot | 3.5.16 |
 | Build tool | Maven 3.9.16 |
-| Modules | Spring Web, Validation, Actuator, Security |
+| Modules | Spring Web, Validation, Actuator, Security, JDBC |
 | Authentication | Spring Security 6 + jjwt 0.12.6 (HS256), BCrypt password hashing |
 | Accounts (v1.0) | In-memory concurrent store (not durable) |
+| Program storage | Spring JDBC + embedded file-backed H2 (Day 30), schema in `schema.sql` |
 | GraalVM Polyglot API | 23.1.12 (`org.graalvm.polyglot:polyglot`) |
 | Embedded languages | GraalJS 23.1.12 (`js-community`), GraalPy 23.1.12 (`python-community`) |
 | Java execution | JDK `javax.tools.JavaCompiler` + the JDK's own `java` launcher (no extra dependency) |
@@ -122,9 +136,16 @@ $env:POLYGLOTMESH_JWT_SECRET = "replace-with-at-least-32-random-bytes"
 & "$env:JAVA_HOME\bin\java.exe" -jar target/polyglotmesh-backend-0.0.1-SNAPSHOT.jar
 ```
 
+On first start the backend creates a local H2 database file at `backend/data/polyglotmesh` and
+runs `schema.sql` (`CREATE TABLE/INDEX IF NOT EXISTS`); `data/` and `*.mv.db` are gitignored. Set
+`POLYGLOTMESH_DB_URL`, `POLYGLOTMESH_DB_USERNAME` or `POLYGLOTMESH_DB_PASSWORD` to override the
+default `jdbc:h2:file:./data/polyglotmesh;DB_CLOSE_ON_EXIT=FALSE` / `sa` / empty password. No
+database credentials are committed.
+
 The service listens on **http://localhost:8080**. The test suite does not need this variable:
-Maven Surefire supplies a test-only key (`backend/pom.xml`), which is never used by the packaged
-application.
+Maven Surefire supplies a test-only key and an in-memory H2 URL
+(`jdbc:h2:mem:polyglotmesh-test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE`) in `backend/pom.xml`,
+neither of which is used by the packaged application.
 
 ## Endpoints
 
@@ -137,6 +158,12 @@ application.
 | POST | `/api/auth/logout` | Public | Clear the session cookie | `204 No Content` with an expired `Set-Cookie` |
 | GET | `/api/auth/me` | **Required** | Return the signed-in account | `200` with `{id, email}`; `401` when no valid token is presented |
 | POST | `/api/execute` | **Required** | Unified execution endpoint | `200` with the execution result; `401` without a valid token; `501` for a known language without an engine; `429` when over quota/busy; `413` for an oversized body; `400` for invalid input |
+| POST | `/api/programs` | **Required** | Create a saved program owned by the caller | `201` with the program; `400` invalid fields/unknown field/malformed JSON; `401`; `413` oversized body |
+| GET | `/api/programs` | **Required** | List the caller's saved programs newest first | `200` with an array of programs; `401` |
+| GET | `/api/programs/{id}` | **Required** | Read one program owned by the caller | `200` with the program; `401`; `404` missing, foreign or malformed id |
+| PUT | `/api/programs/{id}` | **Required** | Update title, description, language and source code; refreshes `updatedAt` | `200` with the updated program; `400`; `401`; `404`; `413` |
+| DELETE | `/api/programs/{id}` | **Required** | Delete one program owned by the caller | `204 No Content`; `401`; `404` missing, foreign or already deleted |
+| POST | `/api/programs/{id}/duplicate` | **Required** | Create an independent copy (title suffixed ` (copy)`) | `201` with the copy; `401`; `404` missing or foreign |
 | GET | `/v3/api-docs` | Public | OpenAPI 3.1 document for the public `/api` contract | JSON specification |
 | GET | `/swagger-ui.html` | Public | Interactive Swagger UI (redirects to `/swagger-ui/index.html`) | HTML documentation |
 | GET | `/actuator/health` | Public | Actuator liveness/readiness | `{"status":"UP"}` |
@@ -158,20 +185,21 @@ Spring Boot 3.5.x and supports Java 21. The generated document follows OpenAPI 3
 | OpenAPI JSON | `/v3/api-docs` | Machine-readable contract used by the contract tests |
 | Swagger UI | `/swagger-ui.html` | Redirects to `/swagger-ui/index.html` |
 
-The document covers `POST /api/execute`, `GET /api/languages`, `GET /api/health`
-and the four `/api/auth/*` endpoints: request fields and validation limits, required
-fields, the `ExecutionStatus` values, every response field, and the `400`, `401`,
-`405`, `413`, `415`, `429`, `500` and `501` `ApiError` responses. The `429` response
-documents the `Retry-After` header. It states that Java, Python, JavaScript, C, C++,
-Rust, Go and R execute when their runtime or toolchain is present, and that Ruby
-returns `501`. It also records the default 5 s guest timeout and the separate
-Java/native compile and run budgets. Actuator endpoints are excluded with
-`springdoc.show-actuator=false`.
+The document covers `POST /api/execute`, `GET /api/languages`, `GET /api/health`,
+the four `/api/auth/*` endpoints and the six `/api/programs` endpoints: request fields
+and validation limits, required fields, the `ExecutionStatus` values, every response
+field, the program fields (`id`, `title`, `description`, `sourceCode`, `language`,
+`owner`, `createdAt`, `updatedAt`), and the `400`, `401`, `404`, `405`, `413`, `415`,
+`429`, `500` and `501` `ApiError` responses. The `429` response documents the
+`Retry-After` header. It states that Java, Python, JavaScript, C, C++, Rust, Go and R
+execute when their runtime or toolchain is present, and that Ruby returns `501`. It
+also records the default 5 s guest timeout and the separate Java/native compile and
+run budgets. Actuator endpoints are excluded with `springdoc.show-actuator=false`.
 
 Authentication is documented with an HTTP bearer (`bearerAuth`, JWT) security scheme
-declared in `components.securitySchemes`. `POST /api/execute` and `GET /api/auth/me`
-carry the security requirement and document `401`; registration, login and logout are
-public and document their own status codes. Browser clients can use the HttpOnly
+declared in `components.securitySchemes`. `POST /api/execute`, `GET /api/auth/me` and
+all `/api/programs` operations carry the security requirement and document `401`;
+registration, login and logout are public and document their own status codes. Browser clients can use the HttpOnly
 session cookie instead of clicking **Authorize** in Swagger UI. Swagger UI is a
 documentation surface; restrict or disable it at the edge in a production deployment.
 
@@ -516,7 +544,7 @@ for operating-system or container isolation.
 | JWT verification | HS256 tokens are signed with `POLYGLOTMESH_JWT_SECRET` (mandatory, at least 32 bytes, no fallback). Signature, issuer (`polyglotmesh`), expiry (default 1 h) and account existence plus `uid` claim are checked on every request; tokens are never logged. |
 | Browser session | The JWT is set as an HttpOnly, `SameSite=Lax`, `Path=/` cookie (`Secure` when the request is HTTPS); login/register also return it in the JSON body for Bearer clients. CORS allows credentials only for the configured exact origins. |
 | CSRF trade-off | CSRF protection is disabled because the API is stateless and the cookie is `SameSite=Lax`, so browsers do not attach it to cross-site POST/PUT requests. A deployment that accepts cookies cross-site must add CSRF tokens. See [`docs/SECURITY.md`](../docs/SECURITY.md). |
-| Request size | `RequestSizeLimitFilter` rejects a body larger than `polyglotmesh.security.max-request-bytes` (default 1 MiB) on `POST /api/execute` and the auth POST endpoints with `413` **before** Jackson parses it. It reads at most limit + 1 bytes, so an attacker cannot make the backend buffer an unbounded payload. The early `413` keeps CORS headers (including credentials) for allowed origins. |
+| Request size | `RequestSizeLimitFilter` rejects a body larger than `polyglotmesh.security.max-request-bytes` (default 1 MiB) on `POST /api/execute`, the auth POST endpoints, `POST /api/programs`, `PUT /api/programs/{id}` and `POST /api/programs/{id}/duplicate` with `413` **before** Jackson parses it. It reads at most limit + 1 bytes, so an attacker cannot make the backend buffer an unbounded payload. The early `413` keeps CORS headers (including credentials) for allowed origins. |
 | JSON contract | `spring.jackson.deserialization.fail-on-unknown-properties=true` rejects any field other than `language`, `code` and `input` with `400`. Malformed or missing JSON also returns `400`. |
 | Field validation | `@NotBlank` rejects null/blank `code` and `language`; `@Size` caps `language` at 32, `code` at 100,000 and `input` at 10,000 characters. Unknown language ids are rejected with `400` before any executor runs. |
 | Error disclosure | `GlobalExceptionHandler` returns one `ApiError` shape and hides stack traces, exception class names and internal messages on `500`. |
@@ -539,8 +567,8 @@ authentication design, verification results and remaining gaps are in
 
 - **Accounts** live in `UserStore`, an in-memory `ConcurrentHashMap`; registration uses
   `putIfAbsent` so concurrent registrations cannot create duplicates. Accounts do not
-  survive a restart and are not shared between instances. No database or migration was
-  added.
+  survive a restart and are not shared between instances. No account table or migration
+  was added (Day 30's `schema.sql` stores programs only).
 - **Email** is trimmed and lower-cased before storage/lookup. Registration requires a
   valid address of at most 254 characters and a password of 8–72 characters with at least
   one letter and one digit; passwords longer than 72 UTF-8 bytes are rejected rather than
@@ -564,19 +592,46 @@ authentication design, verification results and remaining gaps are in
   email, `403` JSON for future role denials, and `500` never exposes stack traces or
   exception internals.
 
+### Saved programs (Day 30)
+
+- **Authorization:** all six program endpoints are protected by `SecurityConfig`
+  (`/api/programs`, `/api/programs/**`). `ProgramController` resolves the current
+  account from the authenticated principal via `UserStore`; the request body
+  (`ProgramRequest`) contains only `title`, `description`, `language` and `sourceCode`.
+  Unknown fields such as `owner` or `id` are rejected with `400`.
+- **Ownership isolation:** `ProgramRepository` scopes every select, update and delete
+  by `owner_id` using `?` placeholders. Missing programs, malformed UUIDs and programs
+  owned by another account all return `404 Program not found.`; listing returns only
+  the caller's rows, newest first (`updated_at DESC, created_at DESC, id DESC`).
+- **Validation and timestamps:** title is trimmed, non-blank and at most 120 characters;
+  description is optional, trimmed and at most 1,000 characters; language must be one
+  of the nine known ids; source code is non-blank and at most 100,000 characters with
+  whitespace preserved. Update keeps `id`, `owner` and `createdAt` and always advances
+  `updatedAt`; timestamps are truncated to microseconds for consistent JDBC round trips.
+- **Duplicates:** `POST /api/programs/{id}/duplicate` creates a new id, new timestamps,
+  copies description, code and language, and appends ` (copy)` to the title, trimming
+  the base title so the result stays within 120 characters.
+- **Persistence:** `schema.sql` defines the `programs` table (`id`, `title`,
+  `description`, `source_code`, `language`, `owner_id`, `created_at`, `updated_at`)
+  and `idx_programs_owner_updated`. H2 is the embedded default driver; tests use an
+  in-memory H2 database. Saved programs are not executed by these endpoints — execution
+  still goes through the authenticated `/api/execute` pipeline.
+
 ## Architecture
 
 ```
 HTTP -> RequestIdFilter          (correlation id, MDC, X-Request-Id)
           |
           v
-        RequestSizeLimitFilter   (body cap on POST /api/execute and /api/auth/*; 413 before parsing)
+        RequestSizeLimitFilter   (body cap on POST /api/execute, /api/auth/* and guarded program writes; 413 before parsing)
           |
           v
         Spring Security          (CORS, JwtAuthenticationFilter -> SecurityContext;
-          |                       /api/execute and /api/auth/me require authentication; 401 ApiError)
+          |                       /api/execute, /api/auth/me and /api/programs/** require authentication; 401 ApiError)
           v
-        Controller               (AuthController or ExecutionController; validation, status codes)
+        Controller               (AuthController, ExecutionController or ProgramController; validation, status codes)
+          |
+          +--> ProgramService --> ProgramRepository --> programs table (owner-scoped JDBC/H2)
           |
           v
         ExecutionGate            (per-client quota + bounded concurrency; 429)
@@ -610,10 +665,11 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
 - `RequestIdFilter` assigns a safe correlation id (or keeps a well-formed
   caller-supplied one), publishes it as `X-Request-Id`, and puts it in the MDC so
   every log line from that request can be correlated.
-- `RequestSizeLimitFilter` runs before Spring MVC on `POST /api/execute` and the auth
-  POST endpoints, reads at most the configured limit + 1 bytes, and returns `413`
-  before Jackson parses an oversized body. It also sets `X-Content-Type-Options:
-  nosniff` and `Cache-Control: no-store` on those responses.
+- `RequestSizeLimitFilter` runs before Spring MVC on `POST /api/execute`, the auth
+  POST endpoints, `POST /api/programs`, `PUT /api/programs/{id}` and
+  `POST /api/programs/{id}/duplicate`, reads at most the configured limit + 1 bytes,
+  and returns `413` before Jackson parses an oversized body. It also sets
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` on those responses.
 - `SecurityConfig` defines the stateless filter chain (`SessionCreationPolicy.STATELESS`,
   CSRF/basic/formLogin/logout disabled), permits the public endpoints explicitly, requires
   authentication for `POST /api/execute` and `GET /api/auth/me`, and wires
@@ -668,8 +724,14 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
   never fake output.
 - Executors are injected as a list and indexed by `Language`; adding a language
   is a new bean, not a change to the controller or service.
-- `GlobalExceptionHandler` gives every error one JSON shape, adds
-  `Retry-After` to `429`, and hides stack traces and internal messages on `500`.
+- `ProgramController` exposes the six `/api/programs` operations, resolves the current
+  account from the JWT principal and delegates to `ProgramService`, which validates the
+  language and scopes every operation by `owner_id`. `ProgramRepository` uses
+  parameterized `JdbcTemplate` statements against the H2 `programs` table created by
+  `schema.sql`.
+- `GlobalExceptionHandler` gives every error one JSON shape, maps
+  `ProgramNotFoundException` to `404`, adds `Retry-After` to `429`, and hides stack
+  traces and internal messages on `500`.
 
 ## Configuration
 
@@ -689,7 +751,11 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
 | `polyglotmesh.jwt.secret` | `${POLYGLOTMESH_JWT_SECRET:}`; no default, must be at least 32 bytes or startup fails |
 | `polyglotmesh.jwt.expiration` | `1h`; issued JWT lifetime (also the session cookie `Max-Age`) |
 | `polyglotmesh.jwt.issuer` | `polyglotmesh`; required `iss` claim on verification |
-| `polyglotmesh.security.max-request-bytes` | `1048576` (1 MiB); byte limit for `POST /api/execute` and auth POST bodies, enforced before JSON parsing |
+| `spring.datasource.url` | `${POLYGLOTMESH_DB_URL:jdbc:h2:file:./data/polyglotmesh;DB_CLOSE_ON_EXIT=FALSE}`; file-backed H2 default, tests use in-memory H2 |
+| `spring.datasource.driver-class-name` | `org.h2.Driver`; H2 is the configured driver in this build |
+| `spring.datasource.username` / `password` | `${POLYGLOTMESH_DB_USERNAME:sa}` / `${POLYGLOTMESH_DB_PASSWORD:}`; local H2 defaults, no committed credentials |
+| `spring.sql.init.mode` / `schema-locations` | `always` / `classpath:schema.sql`; creates the `programs` table and index idempotently |
+| `polyglotmesh.security.max-request-bytes` | `1048576` (1 MiB); byte limit for `POST /api/execute`, auth POST bodies and guarded program POST/PUT bodies, enforced before JSON parsing |
 | `polyglotmesh.cors.allowed-origins` | `http://localhost:5173`, `http://127.0.0.1:5173`; exact origins only, with credentials allowed |
 | `polyglotmesh.graalvm.enabled` | `true`; master switch for the GraalVM engine (JavaScript/Python). Java uses the JDK toolchain independently. |
 | `polyglotmesh.graalvm.setup-timeout` | `60s`; context creation plus stdin installation, separate from guest execution |
@@ -821,7 +887,8 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 | `ExecutionEngineBehaviourIntegrationTest` | End-to-end language constructs (variables, arithmetic, conditionals, loops, functions) for JavaScript, Python and Java; empty and multi-value stdin; multi-line output formatting; case-insensitive/trimmed language ids; the 501 matrix for Ruby, the only language still without an adapter; malformed language ids; and isolation of JavaScript globals, Python globals and Java static state between requests |
 | `LanguageAvailabilityContractIntegrationTest` | Host-independent contract between discovery and execution: every language reported `available: true` returns a normal HTTP 200 execution result, every unavailable language returns `501` with the uniform `ApiError` body, and all nine registered languages have exactly one availability entry |
 | `ExecutionAdmissionAndConcurrencyIntegrationTest` | Controlled concurrency with two execution slots: four simultaneous JavaScript requests keep their own outputs, slots are released for later requests, and the ninth request over an eight-request quota gets `429` with `Retry-After` and the five-field `ApiError` body |
-| `ApiDocumentationIntegrationTest` | OpenAPI document availability and validity, public paths only, request/response/error schemas, required fields, documented status codes and `Retry-After`, Swagger UI, live success/stdin response shape, `400`/`405`/`415`/`501` error shapes, language availability and health |
+| `ProgramIntegrationTest` | Authenticated program CRUD/list/duplicate: `401` for anonymous/invalid tokens, safe `404` for cross-user and malformed ids, create/get field round-trip, newest-first owner-scoped listing, update refreshing `updatedAt` without duplication, delete and repeat-delete, duplicate independence/title bound, validation and owner-injection rejection, literal storage of SQL-injection text, and direct JDBC + fresh-repository persistence |
+| `ApiDocumentationIntegrationTest` | OpenAPI document availability and validity, public paths only, request/response/error schemas, required fields, documented status codes and `Retry-After`, Swagger UI, live success/stdin response shape, `400`/`405`/`415`/`501` error shapes, language availability, health and program endpoint/schema documentation |
 | `RequestIdFilterTest` | Correlation id generation, echo of well-formed ids, rejection of unsafe values, and MDC lifecycle/restoration |
 | `ExecutionTelemetryTest` | Counter and timer tags/durations; the log line carries metadata and request id but never program text |
 | `ObservabilityIntegrationTest` | End-to-end `X-Request-Id` generation/echo/replacement, execution counters and timers, and the exposed metrics endpoint |
@@ -836,10 +903,32 @@ limit, credential CORS header, unguarded paths), `CorsConfigurationTest` (allowe
 preflight and `Access-Control-Allow-Credentials`, rejected origin) and
 `ApiDocumentationIntegrationTest` (auth paths, bearer scheme, `401` on execute).
 
+Day 30 adds `ProgramIntegrationTest` (14 tests) and extends `RequestSizeLimitFilterTest`
+(7 tests, including oversized program create/update/duplicate) and
+`ApiDocumentationIntegrationTest` (15 tests, including program paths, schemas and
+security). `ProgramIntegrationTest` uses the in-memory H2 test datasource and verifies a
+program row directly through `JdbcTemplate` and a newly constructed `ProgramRepository`.
+
 ## Verification
 
 Recorded on the development machine; timings vary, functional results matter.
 
+- Day 30 (16 December 2026), `mvn -o test`: **287 tests, 0 failures, 0 errors,
+  15 skipped**; `BUILD SUCCESS` in 7 min 12 s. New `ProgramIntegrationTest` passed
+  14/14; `RequestSizeLimitFilterTest` passed 7/7 (program POST/PUT/duplicate `413`
+  coverage added) and `ApiDocumentationIntegrationTest` passed 15/15 (program paths,
+  schemas, security and responses). The skipped tests are the same honest
+  Rust/Go/R/native-locator probes that skip when a toolchain is absent; no Day 30 test
+  is skipped. The packaged jar was started with a temporary signing secret and a
+  temporary file-backed H2 database; **45/45 live checks** passed for anonymous `401`,
+  two-account registration, create/list/get/update/delete/duplicate, safe cross-user
+  `404`, validation `400`, unknown owner field `400`, newest-first listing, refreshed
+  `updatedAt`, no duplicate on update, duplicate title/copy independence, executing the
+  saved code through `/api/execute`, repeated delete `404`, malformed id `404` and the
+  final list count. The server was stopped, the temporary database removed and no
+  listener remained. Frontend passed `npm test` (91 tests, 8 files), `npm run lint` and
+  `npm run build`. Full details are in
+  [`docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md`](../docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md).
 - Day 29 (16 December 2026), `mvn -o test`: **270 tests, 0 failures, 0 errors,
   15 skipped**; `BUILD SUCCESS` in 6 min 38 s. The new suites are
   `JwtServiceTest` (8), `AuthServiceTest` (6), `AuthIntegrationTest` (15) and
@@ -1089,8 +1178,20 @@ Recorded on the development machine; timings vary, functional results matter.
   Python-level mitigation, not an OS boundary; native access is separately
   disabled, so a guest cannot re-read the process environment through a native
   extension.
-- No database or server-side persistence: accounts live in memory and execution
-  history lives only in the browser. There is no shared/persistent user store yet.
+- **Durable programs, in-memory accounts.** Saved programs are persisted in a
+  file-backed H2 database (or the overridden H2 URL), but `UserStore` accounts still
+  live in memory. After a restart, accounts disappear and re-registering creates a new
+  account UUID, so rows keyed by the old `owner_id` are no longer reachable through the
+  API. Persisting accounts is required for saved programs to survive a restart
+  end-to-end. Execution history remains browser-local.
+- **Single-instance embedded database and schema initialization.** The default H2 file
+  database is intended for one backend process; this build pins `org.h2.Driver`, and
+  `schema.sql` is idempotent startup DDL rather than a versioned migration tool
+  (Flyway/Liquibase). Pointing at another database would require its driver and schema
+  verification.
+- **No pagination, quota or optimistic locking for programs.** `GET /api/programs`
+  returns every program owned by the account, and concurrent updates use last-write-wins
+  without an ETag/version field. Deletion is permanent after confirmation.
 - Standard input is language-idiomatic: `readLine()`/`readAll()` for JavaScript,
   real `sys.stdin`/`input()` for Python, the child's real `System.in` for Java,
   and the process's real stdin for C, C++, Rust, Go and R (`scanf`, `std::cin`,

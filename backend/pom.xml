@@ -47,6 +47,19 @@
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
+        <!-- Durable program storage through Spring JDBC. H2 is the embedded
+             default so the backend needs no external database service; the
+             schema lives in src/main/resources/schema.sql. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
         <!-- JWT creation and verification. api is compile-time; impl and jackson
              are runtime providers. -->
         <dependency>
@@ -136,6 +149,9 @@
                          never used by the packaged application. -->
                     <systemPropertyVariables>
                         <polyglotmesh.jwt.secret>day29-test-only-signing-key-not-for-production-0123456789abcdef</polyglotmesh.jwt.secret>
+                        <!-- Keep test data out of the file-backed database used by
+                             the packaged application. -->
+                        <spring.datasource.url>jdbc:h2:mem:polyglotmesh-test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE</spring.datasource.url>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>

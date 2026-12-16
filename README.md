@@ -6,7 +6,7 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 4 complete; Day 29 adds essential authentication and security hardening.
+> **Project status:** Week 4 complete; Day 30 adds account-scoped saved-program management.
 > The REST backend executes Java, Python, JavaScript, C, C++, Rust, Go and R for real when their
 > runtime or toolchain is installed, reports available
 > languages, enforces rate/concurrency limits, validates and size-limits requests, bounds setup,
@@ -46,9 +46,18 @@ judge is involved.
 > adds sign-in and registration pages, a protected workspace route, sign-out, expired-session
 > handling and never stores credentials in web storage. Execution cleanup now kills the captured
 > process tree on a best-effort basis. Accounts are held in memory for v1.0, the signing key must be
-> supplied through `POLYGLOTMESH_JWT_SECRET`, and the backend still has no database or server-side
-> history. Results and limitations are in the
+> supplied through `POLYGLOTMESH_JWT_SECRET`, and no server-side execution history exists. Results
+> and limitations are in the
 > [`Day 29 report`](docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md).
+> Day 30 adds account-scoped program management: authenticated `POST`, `GET`, `PUT`, `DELETE`
+> and duplicate endpoints under `/api/programs`, validated program fields, parameterized JDBC
+> storage in a file-backed embedded H2 database created from `schema.sql`, and strict per-owner
+> isolation. The workspace now enables Save and Save Changes, shows a Saved Programs panel with
+> Open / Edit / Delete / Duplicate actions, and confirms deletion by program title without
+> executing code or discarding unsaved editor content. Accounts still live in memory; saved
+> programs are durable rows keyed by account UUID, so account persistence is required for them
+> to remain reachable after a restart. Results and limitations are in the
+> [`Day 30 report`](docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md).
 > Ruby remains editor-only because neither a Ruby runtime nor an adapter is present; Rust, Go and R
 > are editor-only only on hosts where their toolchains are missing.
 
@@ -59,7 +68,7 @@ judge is involved.
 - Multi-language code editor (Java, Python, JavaScript, Ruby, C, C++, Rust, Go, R)
 - Language-aware starter code and syntax highlighting
 - Program input (stdin) and output panels
-- Save and share code snippets
+- Account-scoped program saving and management (implemented Day 30); sharing is still planned
 - Light and dark editor themes
 - Execution powered by the GraalVM Polyglot API (Java, Python and JavaScript) plus verified
   host toolchains for C, C++, Rust, Go and R (Ruby is the remaining editor mode without an
@@ -75,7 +84,7 @@ judge is involved.
 | Build tool | Maven |
 | Backend framework | Spring Boot |
 | Authentication | Spring Security + JWT (jjwt 0.12.6), implemented Day 29 |
-| Database | MySQL — planned; accounts are in memory today |
+| Database | Spring JDBC + embedded file-backed H2 (Day 30 saved programs); accounts remain in memory |
 | Frontend | React.js + TypeScript |
 | Frontend build tool | Vite |
 | UI styling | Tailwind CSS |
@@ -83,9 +92,10 @@ judge is involved.
 | API style | REST |
 | API testing | Postman |
 
-Authentication and JWT are **implemented** (Day 29) with Spring Security and jjwt. Accounts are
-held in memory for now: MySQL persistence, saving and sharing are still planned and **not
-implemented yet**. The backend has no database and keeps no server-side execution history.
+Authentication and JWT are **implemented** (Day 29) with Spring Security and jjwt. Saved programs
+are **implemented** (Day 30) and persisted in a local embedded H2 database through Spring JDBC;
+accounts are still held in memory, and sharing and server-side execution history are still planned
+and **not implemented yet**.
 
 ## Repository Structure
 
@@ -126,8 +136,15 @@ cd backend
 mvn spring-boot:run      # http://localhost:8080
 ```
 
-The automated backend tests supply a test-only key through Maven Surefire, so `mvn test` needs no
-environment setup. `mvn clean verify` runs the full test suite and builds the executable jar. See
+A file-backed H2 database is created automatically at `backend/data/polyglotmesh` (ignored by Git)
+the first time the backend starts; the `programs` table is created idempotently from
+`schema.sql`. Override `POLYGLOTMESH_DB_URL`, `POLYGLOTMESH_DB_USERNAME` or
+`POLYGLOTMESH_DB_PASSWORD` if needed (the configured driver is H2). Accounts remain in memory, so
+re-registering after a restart creates a new account id and old programs are not reachable.
+
+The automated backend tests supply a test-only key and an in-memory H2 datasource through Maven
+Surefire, so `mvn test` needs no environment setup or database service. `mvn clean verify` runs
+the full test suite and builds the executable jar. See
 [`backend/README.md`](backend/README.md) for the endpoints, configuration,
 supported languages and known limitations.
 
@@ -143,8 +160,10 @@ npm run dev      # http://localhost:5173
 
 Start the backend first: register or sign in at `/register` or `/login`, then open `/workspace`.
 The workspace Run button calls `http://localhost:8080/api/execute` with the session cookie
-(override the base URL with `VITE_API_BASE_URL`). Run `npm test` in `frontend/` for the Vitest
-suite, including the authentication tests. See [`frontend/README.md`](frontend/README.md) for all
+(override the base URL with `VITE_API_BASE_URL`). Save stores the current editor content in your
+account, the Saved Programs panel can Open, Edit, Delete or Duplicate saved programs, and opening
+or duplicating code never runs it. Run `npm test` in `frontend/` for the Vitest suite, including
+the authentication and saved-program tests. See [`frontend/README.md`](frontend/README.md) for all
 frontend scripts and the `src/` layout.
 
 The verified local development environment (tool versions, known PATH issues, and how to re-check
@@ -189,6 +208,7 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 27 | Toolchain verification: live availability audit for GCC/G++, Ruby, Rust, Go and R; real-execution matrix for every available language; host-independent availability-contract test; installation instructions and Day 27 report |
 | 28 | Full-system testing and stabilization: 55/55 live execution checks, request-contract and security probes, browser Run-gating verification, full regression suites, security model and Day 28 report |
 | 29 | Essential authentication and security hardening: Spring Security + JWT, register/login/logout/me, BCrypt hashing, HttpOnly cookie sessions, protected execution API, frontend auth pages and route guard, process-tree cleanup hardening and Day 29 report |
+| 30 | Program management: saved programs persisted through Spring JDBC/H2, authenticated CRUD/list/duplicate API with ownership isolation, Save/Save Changes modal, Saved Programs panel with Open/Edit/Delete/Duplicate, tests and Day 30 report |
 
 Week 4 is complete. Java, Python, JavaScript, C and C++ execute from both the REST API and the
 workspace on the current host; Rust, Go and R execute on hosts where their toolchains are
@@ -203,8 +223,18 @@ child process tree rather than only the direct child. Accounts are in memory for
 signing key must be provided through `POLYGLOTMESH_JWT_SECRET`. The design, verification results,
 residual risks and pre-exposure recommendations are recorded in
 [`docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md`](docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md)
-and [`docs/SECURITY.md`](docs/SECURITY.md). Further weekly plans are added as the project
-progresses.
+and [`docs/SECURITY.md`](docs/SECURITY.md).
+
+Day 30 adds saved-program management: authenticated CRUD, listing and duplication endpoints store
+validated programs through parameterized JDBC in a file-backed H2 database, each owned by the
+signed-in account, and the workspace enables Save/Save Changes plus a Saved Programs panel with
+Open, Edit, Delete confirmation and Duplicate actions. Opening or duplicating code never executes
+it, and the existing Monaco editor, themes, Run gating and execution history are preserved.
+Accounts remain in memory, so durable programs keyed by account UUID are not reachable after a
+restart until account persistence is added. The implementation, verification and limitations are
+recorded in
+[`docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md`](docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md).
+Further weekly plans are added as the project progresses.
 
 ## License
 

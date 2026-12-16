@@ -83,6 +83,55 @@ class RequestSizeLimitFilterTest {
     }
 
     @Test
+    void oversizedProgramBodiesAreRejectedBeforeParsing() throws Exception {
+        byte[] oversized = ("{\"title\":\"" + "x".repeat(MAX_BYTES) + "\"}")
+                .getBytes(StandardCharsets.UTF_8);
+
+        for (String[] endpoint : new String[][] {
+                {"POST", "/api/programs"},
+                {"PUT", "/api/programs/abc"},
+                {"POST", "/api/programs/abc/duplicate"}
+        }) {
+            MockHttpServletRequest request =
+                    new MockHttpServletRequest(endpoint[0], endpoint[1]);
+            request.setContentType("application/json");
+            request.setContent(oversized);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            AtomicBoolean chainCalled = new AtomicBoolean();
+
+            filter().doFilter(request, response, (servletRequest, servletResponse) ->
+                    chainCalled.set(true));
+
+            assertThat(chainCalled).as("%s %s", endpoint[0], endpoint[1]).isFalse();
+            assertThat(response.getStatus()).isEqualTo(413);
+            assertThat(response.getContentAsString()).contains("64-byte limit");
+        }
+    }
+
+    @Test
+    void programReadsAndSmallWritesAreNotBuffered() throws Exception {
+        for (String[] endpoint : new String[][] {
+                {"GET", "/api/programs"},
+                {"GET", "/api/programs/abc"},
+                {"DELETE", "/api/programs/abc"},
+                {"POST", "/api/programs/abc"}
+        }) {
+            MockHttpServletRequest request =
+                    new MockHttpServletRequest(endpoint[0], endpoint[1]);
+            request.setContentType("application/json");
+            request.setContent(("{\"value\":\"" + "x".repeat(MAX_BYTES) + "\"}")
+                    .getBytes(StandardCharsets.UTF_8));
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            AtomicBoolean chainCalled = new AtomicBoolean();
+
+            filter().doFilter(request, response, (servletRequest, servletResponse) ->
+                    chainCalled.set(true));
+
+            assertThat(chainCalled).as("%s %s", endpoint[0], endpoint[1]).isTrue();
+        }
+    }
+
+    @Test
     void oversizedBodyFromUnknownOriginGetsNoAllowOriginHeader() throws Exception {
         RequestSizeLimitFilter filter = filter();
         MockHttpServletRequest request = oversizedRequest();

@@ -17,16 +17,24 @@ type WorkspaceToolbarProps = {
   /** Extra explanation shown under the toolbar, or null when Run is usable. */
   runNote: string | null
   isRunning: boolean
+  onSave: () => void
+  onSaveChanges: () => void
+  /** Title of the program currently open in the editor, or null for a new one. */
+  activeProgramTitle: string | null
+  isSaving: boolean
 }
 
 const NOTE_ID = 'execution-note'
-const DISABLED_REASON = 'Not implemented yet'
+const SHARE_DISABLED_REASON = 'Sharing is not implemented yet'
 
 /*
- * Save and Share are still disabled. Run is enabled only for languages with a
- * real runtime and while no other program is running.
+ * Save is enabled for signed-in users: it creates a program or updates the open
+ * one. Share remains disabled. Run is enabled only for languages with a real
+ * runtime and while no other program is running.
  */
-const secondaryButton =
+const secondaryButtonEnabled =
+  'inline-flex items-center gap-1.5 rounded-lg border border-line bg-raised px-3 py-1.5 text-sm font-medium text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-55'
+const secondaryButtonDisabled =
   'inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-muted opacity-55 cursor-not-allowed'
 const primaryButtonBase =
   'inline-flex items-center gap-1.5 rounded-lg border px-4 py-1.5 text-sm font-medium'
@@ -36,10 +44,11 @@ const primaryButtonDisabled =
   `${primaryButtonBase} border-line bg-raised text-faint cursor-not-allowed`
 
 /**
- * Compiler navigation bar: language, theme and run actions.
+ * Compiler navigation bar: language, theme, save and run actions.
  *
  * Run is enabled only when the backend's live capability list confirms the
- * selected language is executable. Save and Share remain disabled.
+ * selected language is executable. Save creates a new program; Save Changes
+ * updates the program currently open in the editor. Share remains disabled.
  */
 export function WorkspaceToolbar({
   languageId,
@@ -51,6 +60,10 @@ export function WorkspaceToolbar({
   runBlockedReason,
   runNote,
   isRunning,
+  onSave,
+  onSaveChanges,
+  activeProgramTitle,
+  isSaving,
 }: WorkspaceToolbarProps) {
   const language = getLanguage(languageId)
   const runTitle =
@@ -58,6 +71,10 @@ export function WorkspaceToolbar({
     (isRunning
       ? 'A program is already running. Wait for it to finish.'
       : 'Run this program on the backend')
+  const saveTitle = activeProgramTitle
+    ? `Update "${activeProgramTitle}" with the current editor content`
+    : 'Save this program to your account'
+  const saveAction = activeProgramTitle ? onSaveChanges : onSave
 
   return (
     <div className="border-line bg-surface/70 rounded-panel border">
@@ -70,34 +87,44 @@ export function WorkspaceToolbar({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled
-            title={DISABLED_REASON}
+            onClick={saveAction}
+            disabled={isSaving}
+            title={saveTitle}
             aria-describedby={NOTE_ID}
-            className={secondaryButton}
+            aria-busy={isSaving}
+            className={secondaryButtonEnabled}
           >
-            <svg
-              viewBox="0 0 24 24"
-              className="size-4"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            Save
+            {isSaving ? (
+              <Spinner className="size-4" />
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                className="size-4"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
+            {isSaving
+              ? 'Saving…'
+              : activeProgramTitle
+                ? 'Save Changes'
+                : 'Save'}
           </button>
 
           <button
             type="button"
             disabled
-            title={DISABLED_REASON}
+            title={SHARE_DISABLED_REASON}
             aria-describedby={NOTE_ID}
-            className={secondaryButton}
+            className={secondaryButtonDisabled}
           >
             <svg
               viewBox="0 0 24 24"
@@ -157,8 +184,10 @@ export function WorkspaceToolbar({
       >
         {isRunning
           ? `Running ${language.name} on the backend. Run stays disabled until the result returns.`
-          : runNote ??
-            'Run sends the current code and standard input to the backend. Save and Share are still unavailable.'}
+          : activeProgramTitle
+            ? `Editing "${activeProgramTitle}". Save Changes updates this saved record; Share is not implemented yet.`
+            : runNote ??
+              'Run sends the current code and standard input to the backend. Save stores code in your account; Share is not implemented yet.'}
       </p>
     </div>
   )
