@@ -1,0 +1,36 @@
+name: polyglotmesh
+
+# Production-like same-origin deployment. Prepare backend/target/...jar first
+# (`mvn -DskipTests package` in backend/) and provide POLYGLOTMESH_JWT_SECRET in
+# a local .env file (copy .env.example). See docs/DEPLOYMENT.md.
+
+services:
+  backend:
+    build:
+      context: ./backend
+    environment:
+      SPRING_PROFILES_ACTIVE: "prod"
+      POLYGLOTMESH_JWT_SECRET: "${POLYGLOTMESH_JWT_SECRET:?Set POLYGLOTMESH_JWT_SECRET in .env to at least 32 random bytes}"
+      POLYGLOTMESH_DB_URL: "${POLYGLOTMESH_DB_URL:-jdbc:h2:file:/app/data/polyglotmesh;DB_CLOSE_ON_EXIT=FALSE}"
+      POLYGLOTMESH_DB_USERNAME: "${POLYGLOTMESH_DB_USERNAME:-sa}"
+      POLYGLOTMESH_DB_PASSWORD: "${POLYGLOTMESH_DB_PASSWORD:-}"
+      POLYGLOTMESH_CORS_ALLOWED_ORIGINS: "${POLYGLOTMESH_CORS_ALLOWED_ORIGINS:-http://localhost:8080}"
+    volumes:
+      - polyglotmesh-data:/app/data
+    expose:
+      - "8080"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: "/"
+    depends_on:
+      - backend
+    ports:
+      - "${POLYGLOTMESH_HTTP_PORT:-8080}:80"
+    restart: unless-stopped
+
+volumes:
+  polyglotmesh-data:

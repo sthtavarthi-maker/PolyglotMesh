@@ -6,7 +6,7 @@ PolyglotMesh is built on **Java 21 + GraalVM** and uses the **GraalVM Polyglot A
 languages inside a single JVM process — no external execution service, container runtime or third-party
 judge is involved.
 
-> **Project status:** Week 4 complete; Day 30 adds account-scoped saved-program management.
+> **Project status:** Final integration complete; Day 31 adds CORS fixes, production-profile hardening, final integration tests and deployment preparation. Week 4 completed on Day 28; Day 30 adds account-scoped saved-program management.
 > The REST backend executes Java, Python, JavaScript, C, C++, Rust, Go and R for real when their
 > runtime or toolchain is installed, reports available
 > languages, enforces rate/concurrency limits, validates and size-limits requests, bounds setup,
@@ -58,6 +58,15 @@ judge is involved.
 > programs are durable rows keyed by account UUID, so account persistence is required for them
 > to remain reachable after a restart. Results and limitations are in the
 > [`Day 30 report`](docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md).
+> Day 31 completes final integration, testing and deployment preparation: browser CORS now
+> permits `PUT` and `DELETE` preflight for program updates/deletes, allowed origins are
+> configurable with `POLYGLOTMESH_CORS_ALLOWED_ORIGINS`, a production profile disables
+> OpenAPI/Swagger and metrics and enables trusted-proxy HTTPS handling for `Secure` cookies,
+> and same-origin Docker/nginx deployment assets plus a runbook are supplied. A final
+> cookie-based integration journey and production-profile tests were added. Docker and nginx
+> were unavailable on the development machine, so the container/proxy files were statically
+> reviewed but not built or run there. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and the
+> [`Day 31 report`](docs/DAY_31_FINAL_INTEGRATION_REPORT.md).
 > Ruby remains editor-only because neither a Ruby runtime nor an adapter is present; Rust, Go and R
 > are editor-only only on hosts where their toolchains are missing.
 
@@ -101,10 +110,12 @@ and **not implemented yet**.
 
 ```
 PolyglotMesh/
-├── frontend/       React + TypeScript + Vite client
-├── backend/        Spring Boot + Java 21 service
-├── docs/           Project and setup documentation
+├── frontend/       React + TypeScript + Vite client (Dockerfile, nginx.conf)
+├── backend/        Spring Boot + Java 21 service (Dockerfile, prod profile)
+├── docs/           Project, security, deployment and verification documentation
 ├── screenshots/    Reference screenshots of the running application
+├── docker-compose.yml
+├── .env.example    Compose secret/database template (copy to gitignored .env)
 ├── README.md
 └── .gitignore
 ```
@@ -169,6 +180,17 @@ frontend scripts and the `src/` layout.
 The verified local development environment (tool versions, known PATH issues, and how to re-check
 everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETUP.md).
 
+### Production-like deployment
+
+Day 31 supplies a same-origin deployment setup in [`docker-compose.yml`](docker-compose.yml):
+nginx serves the production frontend build (with `VITE_API_BASE_URL=/`) and proxies `/api/` to a
+private backend container running the `prod` profile with a persistent H2 volume. Copy
+[`.env.example`](.env.example) to `.env`, set `POLYGLOTMESH_JWT_SECRET`, build the backend jar,
+then follow [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). The deployment guide also documents TLS
+termination, health checks, backup, security checks and limitations. Docker and nginx are not
+installed on the development machine, so those container/proxy artifacts are prepared and
+statically reviewed only and remain to be executed on a Docker-capable host.
+
 ## Screenshots
 
 | Landing page | Compiler workspace, Monaco (dark) | Compiler workspace, Monaco (light) |
@@ -209,6 +231,7 @@ everything) is documented in [`docs/DEVELOPMENT_SETUP.md`](docs/DEVELOPMENT_SETU
 | 28 | Full-system testing and stabilization: 55/55 live execution checks, request-contract and security probes, browser Run-gating verification, full regression suites, security model and Day 28 report |
 | 29 | Essential authentication and security hardening: Spring Security + JWT, register/login/logout/me, BCrypt hashing, HttpOnly cookie sessions, protected execution API, frontend auth pages and route guard, process-tree cleanup hardening and Day 29 report |
 | 30 | Program management: saved programs persisted through Spring JDBC/H2, authenticated CRUD/list/duplicate API with ownership isolation, Save/Save Changes modal, Saved Programs panel with Open/Edit/Delete/Duplicate, tests and Day 30 report |
+| 31 | Final integration, testing and deployment preparation: CORS `PUT`/`DELETE` fix and preflight tests, cookie-based end-to-end journey test, production profile disabling docs/metrics with trusted-proxy `Secure` cookie handling, Docker/nginx/compose assets, deployment runbook, full regressions and Day 31 report |
 
 Week 4 is complete. Java, Python, JavaScript, C and C++ execute from both the REST API and the
 workspace on the current host; Rust, Go and R execute on hosts where their toolchains are
@@ -234,6 +257,15 @@ Accounts remain in memory, so durable programs keyed by account UUID are not rea
 restart until account persistence is added. The implementation, verification and limitations are
 recorded in
 [`docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md`](docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md).
+
+Day 31 closes the integration gaps found in the final audit: real browser preflights for program
+`PUT` and `DELETE` now succeed for allowed origins, origins are configurable for deployment, the
+production profile removes Swagger/OpenAPI and metrics while handling `X-Forwarded-Proto` only
+behind the documented private proxy, and deployment assets/documentation are provided. The
+container/proxy artifacts were not runtime-verified on the development machine because Docker and
+nginx are absent. Results, test counts and residual deployment limitations are in
+[`docs/DAY_31_FINAL_INTEGRATION_REPORT.md`](docs/DAY_31_FINAL_INTEGRATION_REPORT.md) and the
+runbook is [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 Further weekly plans are added as the project progresses.
 
 ## License

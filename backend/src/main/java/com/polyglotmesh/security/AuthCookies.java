@@ -12,8 +12,9 @@ import org.springframework.http.ResponseCookie;
  * <p>The JWT lives in an HttpOnly cookie so browser JavaScript (and any XSS that
  * manages to run) cannot read it. {@code SameSite=Lax} keeps it off cross-site
  * POST/PUT requests, which is the CSRF mitigation relied on here. {@code Secure}
- * is set whenever the request itself arrived over HTTPS; behind a TLS-terminating
- * proxy the forwarded headers are intentionally not trusted.</p>
+ * is set whenever the request itself arrived over HTTPS. The production profile
+ * trusts X-Forwarded-Proto only behind the documented private reverse proxy, so
+ * HTTPS deployments receive the Secure flag through the proxy.</p>
  */
 public final class AuthCookies {
 

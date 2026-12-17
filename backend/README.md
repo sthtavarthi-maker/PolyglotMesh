@@ -63,6 +63,18 @@ store, so programs keyed by account UUID are not reachable after a restart once 
 re-registered. The full results and limitations are in
 [`docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md`](../docs/DAY_30_PROGRAM_MANAGEMENT_REPORT.md).
 
+Day 31 finalizes integration and deployment preparation. Browser CORS now permits
+`PUT` and `DELETE` as well as `GET`, `POST` and `OPTIONS` for configured exact
+origins, so program Save Changes and Delete work in a real browser; the allowed
+origin list is overridden with `POLYGLOTMESH_CORS_ALLOWED_ORIGINS`. A `prod`
+profile disables OpenAPI/Swagger UI and metrics, exposes only `health,info` and
+trusts `X-Forwarded-Proto` behind the private reverse proxy so HTTPS cookies carry
+`Secure`. Docker/nginx/compose files and [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md)
+prepare a same-origin deployment (not runtime-verified here because Docker and
+nginx are absent from the development machine). New tests cover CORS preflights,
+the production profile and a cookie-based end-to-end user journey. Results are in
+[`../docs/DAY_31_FINAL_INTEGRATION_REPORT.md`](../docs/DAY_31_FINAL_INTEGRATION_REPORT.md).
+
 ## Stack
 
 | Item | Version |
@@ -170,10 +182,12 @@ neither of which is used by the packaged application.
 | GET | `/actuator/info` | Public | Application and build metadata | app name/description plus `build` version and artifact |
 | GET | `/actuator/metrics` | Public | Read-only Micrometer metrics | aggregate counters and timers |
 
-Only `health`, `info` and `metrics` actuator endpoints are exposed; health details
-are hidden. Actuator endpoints are deliberately absent from the OpenAPI document.
-Unknown `/api/...` paths still return `404` rather than a misleading `401`, because the
-authorization rules match the protected endpoints explicitly.
+Only `health`, `info` and `metrics` actuator endpoints are exposed in the default development configuration;
+the `prod` profile exposes only `health` and `info` (see
+[Deployment and production profile](#deployment-and-production-profile)). Health details are hidden.
+Actuator endpoints are deliberately absent from the OpenAPI document. Unknown `/api/...` paths still
+return `404` rather than a misleading `401`, because the authorization rules match the protected
+endpoints explicitly.
 
 ## API documentation (OpenAPI / Swagger UI)
 
@@ -200,8 +214,10 @@ Authentication is documented with an HTTP bearer (`bearerAuth`, JWT) security sc
 declared in `components.securitySchemes`. `POST /api/execute`, `GET /api/auth/me` and
 all `/api/programs` operations carry the security requirement and document `401`;
 registration, login and logout are public and document their own status codes. Browser clients can use the HttpOnly
-session cookie instead of clicking **Authorize** in Swagger UI. Swagger UI is a
-documentation surface; restrict or disable it at the edge in a production deployment.
+session cookie instead of clicking **Authorize** in Swagger UI. Swagger UI and the
+OpenAPI document are documentation surfaces: the `prod` profile disables both, and
+they should also be blocked at the reverse proxy/edge in any public deployment
+(see [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md)).
 
 ## Execution API
 
@@ -539,10 +555,10 @@ for operating-system or container isolation.
 
 | Layer | Control |
 |---|---|
-| Authentication | Spring Security requires a valid JWT for `POST /api/execute` and `GET /api/auth/me`. All other endpoints keep their previous public behaviour; unknown API paths still return `404`. |
+| Authentication | Spring Security requires a valid JWT for `POST /api/execute`, `GET /api/auth/me` and every `/api/programs` endpoint. Registration, login, logout, health, language discovery and the development API docs remain public; `prod` removes docs and metrics. Unknown API paths still return `404`. |
 | Password storage | Passwords are hashed with BCrypt (cost 10) and never stored or logged in plaintext. A dummy hash is compared for unknown emails and wrong-password/unknown-email responses are identical `401 Invalid email or password.` (see `AuthService`). |
 | JWT verification | HS256 tokens are signed with `POLYGLOTMESH_JWT_SECRET` (mandatory, at least 32 bytes, no fallback). Signature, issuer (`polyglotmesh`), expiry (default 1 h) and account existence plus `uid` claim are checked on every request; tokens are never logged. |
-| Browser session | The JWT is set as an HttpOnly, `SameSite=Lax`, `Path=/` cookie (`Secure` when the request is HTTPS); login/register also return it in the JSON body for Bearer clients. CORS allows credentials only for the configured exact origins. |
+| Browser session | The JWT is set as an HttpOnly, `SameSite=Lax`, `Path=/` cookie (`Secure` on HTTPS, including `X-Forwarded-Proto: https` through the trusted prod proxy); login/register also return it in the JSON body for Bearer clients. CORS allows credentials and `PUT`/`DELETE` only for the configured exact origins. |
 | CSRF trade-off | CSRF protection is disabled because the API is stateless and the cookie is `SameSite=Lax`, so browsers do not attach it to cross-site POST/PUT requests. A deployment that accepts cookies cross-site must add CSRF tokens. See [`docs/SECURITY.md`](../docs/SECURITY.md). |
 | Request size | `RequestSizeLimitFilter` rejects a body larger than `polyglotmesh.security.max-request-bytes` (default 1 MiB) on `POST /api/execute`, the auth POST endpoints, `POST /api/programs`, `PUT /api/programs/{id}` and `POST /api/programs/{id}/duplicate` with `413` **before** Jackson parses it. It reads at most limit + 1 bytes, so an attacker cannot make the backend buffer an unbounded payload. The early `413` keeps CORS headers (including credentials) for allowed origins. |
 | JSON contract | `spring.jackson.deserialization.fail-on-unknown-properties=true` rejects any field other than `language`, `code` and `input` with `400`. Malformed or missing JSON also returns `400`. |
@@ -562,6 +578,8 @@ a container boundary. The full threat model, residual risks and pre-exposure
 recommendations are in [`docs/SECURITY.md`](../docs/SECURITY.md); Day 29's
 authentication design, verification results and remaining gaps are in
 [`docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md`](../docs/DAY_29_SECURITY_AUTHENTICATION_REPORT.md).
+Day 31 adds the `prod` profile, deployment assets and the final integration report
+([`docs/DAY_31_FINAL_INTEGRATION_REPORT.md`](../docs/DAY_31_FINAL_INTEGRATION_REPORT.md)).
 
 ### Authentication and authorization (Day 29)
 
@@ -585,8 +603,11 @@ authentication design, verification results and remaining gaps are in
 - **Logout** clears the cookie with `Max-Age=0`; the service is stateless, so it does not
   keep a revocation list. A copied token remains valid until it expires.
 - **Cookies** are `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` when the request
-  itself is HTTPS. Forwarded headers are not trusted by default; behind a TLS-terminating
-  proxy configure the proxy/Servlet container accordingly.
+  itself is HTTPS. Forwarded headers are not trusted in the default development
+  configuration. The `prod` profile enables
+  `server.forward-headers-strategy=native` so a trusted TLS-terminating reverse proxy's
+  `X-Forwarded-Proto: https` sets `Secure`; never publish the prod backend port directly
+  (see [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md)).
 - **Errors** keep the single `ApiError` contract: `400` for validation/bad account
   details, `401` for invalid credentials or missing/invalid token, `409` for duplicate
   email, `403` JSON for future role denials, and `500` never exposes stack traces or
@@ -756,7 +777,7 @@ HTTP -> LanguageController -> ExecutionService.languageStatuses()
 | `spring.datasource.username` / `password` | `${POLYGLOTMESH_DB_USERNAME:sa}` / `${POLYGLOTMESH_DB_PASSWORD:}`; local H2 defaults, no committed credentials |
 | `spring.sql.init.mode` / `schema-locations` | `always` / `classpath:schema.sql`; creates the `programs` table and index idempotently |
 | `polyglotmesh.security.max-request-bytes` | `1048576` (1 MiB); byte limit for `POST /api/execute`, auth POST bodies and guarded program POST/PUT bodies, enforced before JSON parsing |
-| `polyglotmesh.cors.allowed-origins` | `http://localhost:5173`, `http://127.0.0.1:5173`; exact origins only, with credentials allowed |
+| `polyglotmesh.cors.allowed-origins` | `${POLYGLOTMESH_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}`; exact origins only, with credentials and `GET`/`POST`/`PUT`/`DELETE`/`OPTIONS` allowed |
 | `polyglotmesh.graalvm.enabled` | `true`; master switch for the GraalVM engine (JavaScript/Python). Java uses the JDK toolchain independently. |
 | `polyglotmesh.graalvm.setup-timeout` | `60s`; context creation plus stdin installation, separate from guest execution |
 | `polyglotmesh.graalvm.execution-timeout` | `5s`; guest-code evaluation only (not context setup, not Java) |
@@ -795,11 +816,34 @@ not charged to the program, and guest code still gets only 5 s. Do not lower the
 compile budget to the execution budget: `javac` cold-start and slow disks need
 the larger allowance. Lower a value only after measuring the host.
 
-CORS applies to `/api/**` only, allows credentials for the browser's HttpOnly session
-cookie, and deliberately does not use `*`, so the API is not opened to arbitrary browser
-origins. Add the Vite preview origin (4173) or a deployed origin to the property when there
-is a real need. In production set `POLYGLOTMESH_JWT_SECRET` from a secret manager at
-least 32 bytes long; rotating it invalidates all existing tokens immediately.
+CORS applies to `/api/**` only, allows credentials and the methods `GET`, `POST`,
+`PUT`, `DELETE` and `OPTIONS` for `WebConfig`, and deliberately does not use `*`,
+so the API is not opened to arbitrary browser origins. `PATCH` and unknown origins
+are rejected. Override the comma-separated exact origin list with
+`POLYGLOTMESH_CORS_ALLOWED_ORIGINS` when the browser frontend is hosted elsewhere;
+same-origin deployments behind a reverse proxy need no cross-origin entry.
+
+### Deployment and production profile
+
+`application-prod.properties` (activate with `SPRING_PROFILES_ACTIVE=prod`)
+removes the development documentation and metrics surface:
+
+- `springdoc.api-docs.enabled=false` and `springdoc.swagger-ui.enabled=false`;
+- actuator exposure is `health,info` only (no `metrics`);
+- `server.forward-headers-strategy=native` lets `request.isSecure()` honour
+  `X-Forwarded-Proto` from the trusted TLS-terminating reverse proxy, so the
+  session cookie receives `Secure`. The backend must stay on a private network
+  behind that proxy; do not publish its port directly. See
+  [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
+
+In production set `POLYGLOTMESH_JWT_SECRET` from a secret manager at least 32 bytes
+long; rotating it invalidates all existing tokens immediately. The supplied
+[`backend/Dockerfile`](Dockerfile), [`../frontend/nginx.conf`](../frontend/nginx.conf) and
+[`../docker-compose.yml`](../docker-compose.yml) prepare a same-origin deployment
+(nginx serves the built frontend and proxies `/api/` to the private backend).
+Docker and nginx were absent on the development machine on Day 31, so those
+container/proxy files were statically reviewed only; see
+[`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md).
 
 ## Operations
 
@@ -844,13 +888,16 @@ Micrometer metrics (in-memory, one instance):
 | `polyglotmesh.execution.duration` | timer | `language`, `status` | Execution time reported by the sandbox |
 | `http.server.requests` | timer | Spring Boot defaults | End-to-end HTTP latency and status |
 
-`GET /actuator/metrics` and `GET /actuator/metrics/{name}` are exposed read-only;
-for example `/actuator/metrics/polyglotmesh.executions?tag=language:javascript`.
+`GET /actuator/metrics` and `GET /actuator/metrics/{name}` are exposed read-only in
+the development configuration; for example
+`/actuator/metrics/polyglotmesh.executions?tag=language:javascript`.
 Metrics are aggregate operational data and never include program text. The
 endpoint is not covered by CORS, so a browser page from another origin cannot
-read it. The registry is in memory and resets on restart; a multi-instance or
-long-lived deployment should add a registry such as Prometheus. Micrometer is
-already provided by Spring Boot Actuator, so this adds no dependency.
+read it. The production profile removes metrics and keeps only `health,info`
+exposed (the supplied nginx config publishes only `/actuator/health`). The
+registry is in memory and resets on restart; a multi-instance or long-lived
+deployment should add a registry such as Prometheus. Micrometer is already
+provided by Spring Boot Actuator, so this adds no dependency.
 
 ## Tests
 
@@ -858,7 +905,7 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 |---|---|
 | `PolyglotMeshApplicationTests` | Context startup, `/api/health`, `/actuator/health`, `/actuator/info` build metadata, exposed `/actuator/metrics`, `/api/languages` availability on a real random port |
 | `HealthControllerTest` | Web slice: JSON body, content type, unknown API path |
-| `CorsConfigurationTest` | Allowed origin, preflight, exposed `X-Request-Id`, rejected origin on the running app |
+| `CorsConfigurationTest` | Allowed origin, `POST` and program `PUT`/`DELETE` preflights with allowed methods/headers and credentials, exposed `X-Request-Id`, rejected origin, unsupported `PATCH` preflight and unknown-origin preflight on the running app |
 | `ExecutionRequestValidationTest` | Required fields, null/blank values, size limits, boundary values, optional input |
 | `ExecutionServiceTest` | Executor routing, case-insensitive ids, unknown language, unavailable engine, duplicate executors, result mapping (stdout, stderr, diagnostic, status), availability filtering and statuses |
 | `ExecutionResultTest` | Internal result invariants: separate streams, explicit status, default classification, rejection of inconsistent results |
@@ -897,6 +944,8 @@ already provided by Spring Boot Actuator, so this adds no dependency.
 | `AuthIntegrationTest` | End-to-end register (201, cookie flags, no secrets in body), duplicate (409), invalid email/weak password/unknown field (400), oversized auth body (413), CORS credentials for allowed origin, login success and generic 401, `/api/execute` 401/200 with Bearer and cookie, `/api/auth/me` 401/200, malformed/tampered/expired/foreign/unknown-user tokens (401), logout (204 `Max-Age=0`), public endpoints and unknown paths (`404`) |
 | `ProcessTreeTest` | On Windows: snapshots and terminates a spawned descendant tree and tolerates an already-exited process |
 | `AuthenticatedApiTestSupport` | Shared base for the existing integration suites: registers/logs in through the public endpoints before each test and restores the shared `TestRestTemplate` interceptor afterwards so anonymous tests stay anonymous |
+| `FinalIntegrationJourneyTest` | Day 31 cookie-based end-to-end journey: CORS-origin registration, `/api/auth/me`, create/list/update program, execute updated saved code, duplicate, delete original, verify list and logout cookie clearing, then anonymous `401` |
+| `ProductionProfileIntegrationTest` | `prod` profile keeps health/info public, returns `404` for metrics/OpenAPI/Swagger UI, and marks the session cookie `Secure` when the trusted proxy sends `X-Forwarded-Proto: https` |
 
 The Day 29 test suites also cover the modified `RequestSizeLimitFilterTest` (auth POST
 limit, credential CORS header, unguarded paths), `CorsConfigurationTest` (allowed origin,
@@ -913,6 +962,33 @@ program row directly through `JdbcTemplate` and a newly constructed `ProgramRepo
 
 Recorded on the development machine; timings vary, functional results matter.
 
+- Day 31 (17 December 2026), `mvn -o test`: **293 tests, 0 failures, 0 errors,
+  15 skipped**; `BUILD SUCCESS` in 12 min 14 s. The six new tests are
+  `CorsConfigurationTest` 7/7 (real `PUT`/`DELETE` program preflights, allowed
+  methods/headers/credentials, rejected `PATCH` and unknown origin),
+  `FinalIntegrationJourneyTest` 1/1 (cookie-based register → me → save → list →
+  update → execute → duplicate → delete → list → logout → anonymous `401`) and
+  `ProductionProfileIntegrationTest` 2/2 (health/info public; metrics/OpenAPI/
+  Swagger UI `404`; forwarded HTTPS marks the cookie `Secure`). The skipped
+  tests remain the honest Rust/Go/R/native-locator probes that need absent
+  toolchains; no Day 31 test is skipped. The packaged jar was started with
+  `SPRING_PROFILES_ACTIVE=prod`, a temporary signing secret, a temporary
+  file-backed H2 database, port 18080 and an env-supplied CORS origin list;
+  **46/46 live checks passed**. They covered public health/info, `404` for
+  metrics/OpenAPI/Swagger UI, `PUT`/`DELETE`/custom-origin preflights with
+  credentials, rejection of `PATCH`/unknown origins, registration with
+  `X-Forwarded-Proto: https` issuing an `HttpOnly; SameSite=Lax; Path=/;
+  Max-Age=3600; Secure` cookie, `/api/auth/me`, save/list/update, executing the
+  updated saved code, duplicate, delete, refreshed list, logout cookie clearing,
+  anonymous `401`, early `413` with CORS headers, no secret/password/token or
+  `ERROR`/`WARN` in the log, and a released port with no leftover process or
+  temporary database. Frontend passed `npm test` (91 tests, 8 files),
+  `npm run lint` (exit 0), the default `npm run build` and a
+  `VITE_API_BASE_URL=/` build whose bundle resolves the API base to a relative
+  path. Docker and nginx are absent on this machine, so the Dockerfiles, compose
+  file and nginx configuration were statically reviewed but not built or run
+  here. Full details are in
+  [`docs/DAY_31_FINAL_INTEGRATION_REPORT.md`](../docs/DAY_31_FINAL_INTEGRATION_REPORT.md).
 - Day 30 (16 December 2026), `mvn -o test`: **287 tests, 0 failures, 0 errors,
   15 skipped**; `BUILD SUCCESS` in 7 min 12 s. New `ProgramIntegrationTest` passed
   14/14; `RequestSizeLimitFilterTest` passed 7/7 (program POST/PUT/duplicate `413`
@@ -1160,11 +1236,17 @@ Recorded on the development machine; timings vary, functional results matter.
   brute-force throttle beyond the general per-address execution quota. The
   execution quota is keyed by remote address, not by account identity.
 - **Cookie/CSRF deployment assumptions.** The session cookie is HttpOnly,
-  `SameSite=Lax` and `Secure` only when the request itself is HTTPS; behind a
-  TLS-terminating proxy configure forwarded/secure handling deliberately. CSRF
-  protection is disabled in favour of stateless `SameSite=Lax`; accepting cookies
-  cross-site would require CSRF tokens. Rotating `POLYGLOTMESH_JWT_SECRET`
-  invalidates all tokens.
+  `SameSite=Lax` and `Secure` when the request is HTTPS. The `prod` profile trusts
+  `X-Forwarded-Proto` for HTTPS behind the supplied private reverse proxy (never
+  publish that backend directly); otherwise configure forwarded/secure handling
+  deliberately. CSRF protection is disabled in favour of stateless `SameSite=Lax`;
+  accepting cookies cross-site would require CSRF tokens. Rotating
+  `POLYGLOTMESH_JWT_SECRET` invalidates all tokens.
+- **Deployment artifacts need a Docker-capable host for runtime validation.** The
+  Day 31 Dockerfiles, compose file and nginx configuration were statically reviewed
+  only; Docker and nginx are not installed on the development machine. The `prod`
+  profile was verified by integration tests and a live packaged-jar smoke run, not
+  through a container or live nginx proxy.
 - On the stock JDK 21 used here, GraalJS and GraalPy run in Truffle's fallback
   interpreter mode (no runtime compilation). Starting the jar on the installed
   GraalVM JDK enables compiled execution, but that is not required for

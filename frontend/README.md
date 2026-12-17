@@ -61,7 +61,11 @@ native languages are visibly disabled when their toolchain is missing. Do not de
 as runnable until the backend confirms it.
 
 The execution target is configured with `VITE_API_BASE_URL` and defaults to
-`http://localhost:8080`. Start the backend before pressing Run.
+`http://localhost:8080`. Start the backend before pressing Run. For the Day 31
+same-origin deployment behind the supplied nginx proxy, build with
+`VITE_API_BASE_URL=/` so requests go to `/api/...` on the page's own origin
+(see [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md) and
+[`Program management`](#program-management)).
 
 Monaco 0.57 registers `c` and `cpp` from the same C/C++ grammar (`cpp/register.js`), so C and C++
 share a tokenizer chunk while keeping distinct modes and file names. All nine ids were checked
@@ -294,7 +298,10 @@ store for now.
   loading/retry, save without execution, validation, cancel/editor preservation, open/drafts,
   Save Changes, metadata edit, delete confirmation/refresh, duplicate and API/auth failures with a
   stateful fake backend and mocked editor. Monaco itself is unchanged and covered by the existing
-  build/tests; no real-browser E2E run was added for Day 30.
+  build/tests; no real-browser E2E run was added for Day 30. Day 31 added backend CORS tests for
+  the real `PUT`/`DELETE` preflights the browser sends and a live packaged-jar smoke run through
+  the same `/api` contract the built frontend uses; this Vitest suite still uses mocked `fetch` and
+  jsdom, not a real browser.
 
 ### Execution history
 
@@ -347,12 +354,22 @@ The code editor is **Monaco self-hosted through Vite**, not loaded from a CDN.
 
 ## Status
 
+Day 31 prepares the final integration and deployment without changing workspace UI behavior. The
+backend now permits browser `PUT`/`DELETE` preflights for the saved-program actions, and the frontend
+can be built same-origin with `VITE_API_BASE_URL=/` so nginx proxies `/api/...` without CORS. The
+frontend suite still passes **91 tests across 8 files**, `npm run lint` exits 0, and both the default
+build and the `VITE_API_BASE_URL=/` build succeed; the same-origin bundle resolves the API base to a
+relative path. Docker and nginx are not installed on the development machine, so the supplied
+Dockerfiles, `docker-compose.yml` and nginx configuration were statically reviewed but not built or
+run here; see [`../docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md) and the
+[`Day 31 report`](../docs/DAY_31_FINAL_INTEGRATION_REPORT.md).
+
 Day 30 adds account-scoped saved-program management to the workspace: Save opens a modal for the
 current editor content and language, Save Changes updates the active program without duplicating
 it, and the Saved Programs panel supports Open (loads into Monaco/language selection without
 executing), metadata Edit, Delete with a naming confirmation and server refresh, and Duplicate,
-with loading, exact empty state, notifications and API/`401` error handling. The test suite now
-has 91 tests across 8 files (new `programApi.test.ts` and `WorkspacePrograms.test.tsx` join the
+with loading, exact empty state, notifications and API/`401` error handling. The test suite has
+91 tests across 8 files (new `programApi.test.ts` and `WorkspacePrograms.test.tsx` join the
 existing auth/history/language suites); `npm run lint` and `npm run build` pass. Accounts remain
 in the backend's in-memory store, so saved programs persist in H2 but are not reachable by a new
 registration after a backend restart. Share is still not implemented.
@@ -384,6 +401,6 @@ GraalPy initialises on demand; warm runs are fast.
 
 Saving programs is implemented (Day 30); Share is still not implemented. Execution and all
 program-management requests require the backend at `http://localhost:8080` (or the configured
-`VITE_API_BASE_URL`) running with `POLYGLOTMESH_JWT_SECRET` set and an available H2 database
-(created automatically under `backend/data` unless overridden), and signing in or registering
-before opening `/workspace`.
+`VITE_API_BASE_URL`; use `/` behind the Day 31 same-origin nginx deployment) running with
+`POLYGLOTMESH_JWT_SECRET` set and an available H2 database (created automatically under
+`backend/data` unless overridden), and signing in or registering before opening `/workspace`.
